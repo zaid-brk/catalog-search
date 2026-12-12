@@ -1,6 +1,7 @@
 """Keep product/query embeddings compatible and record exactly what made them."""
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -23,19 +24,71 @@ def product_text(product: dict) -> str:
     return f"{product['title']}\n{product.get('description', '')}"[:4096]
 
 
+class OnnxMiniLM:
+    """Query-time MiniLM without PyTorch: the official ONNX export plus mean pooling."""
+
+    FILES = ("onnx/model.onnx", "tokenizer.json")
+
+    def __init__(self, config: dict, model_path: str | None = None):
+        import onnxruntime
+        from tokenizers import Tokenizer
+        if model_path is None:
+            from huggingface_hub import snapshot_download
+            model_path = snapshot_download(config["name"], revision=config["revision"], allow_patterns=list(self.FILES))
+        root = Path(model_path)
+        self.tokenizer = Tokenizer.from_file(str(root / "tokenizer.json"))
+        self.tokenizer.enable_truncation(max_length=config["max_seq_length"])
+        self.tokenizer.enable_padding()
+        options = onnxruntime.SessionOptions()
+        # ponytail: one thread suits a single short query on a 0.1 CPU host; raise it for batch encoding.
+        options.intra_op_num_threads = 1
+        self.session = onnxruntime.InferenceSession(str(root / "onnx/model.onnx"), options, providers=["CPUExecutionProvider"])
+        self.inputs = {i.name for i in self.session.get_inputs()}
+
+    def encode(self, texts: list[str]) -> np.ndarray:
+        batch = self.tokenizer.encode_batch(texts)
+        feed = {
+            "input_ids": np.array([e.ids for e in batch], dtype=np.int64),
+            "attention_mask": np.array([e.attention_mask for e in batch], dtype=np.int64),
+            "token_type_ids": np.array([e.type_ids for e in batch], dtype=np.int64),
+        }
+        hidden = self.session.run(None, {k: v for k, v in feed.items() if k in self.inputs})[0]
+        mask = feed["attention_mask"][:, :, None].astype(np.float32)
+        pooled = (hidden * mask).sum(axis=1) / np.clip(mask.sum(axis=1), 1e-9, None)
+        return (pooled / np.clip(np.linalg.norm(pooled, axis=1, keepdims=True), 1e-12, None)).astype(np.float32)
+
+
 class Encoder:
-    def __init__(self, config: dict, *, model_path: str | None = None):
+    BACKENDS = ("auto", "sentence-transformers", "onnx")
+
+    def __init__(self, config: dict, *, model_path: str | None = None, backend: str | None = None):
         self.config = config
         self.model_id = model_identity(config)
         self.model = None
+        self.onnx = None
+        backend = backend or os.environ.get("CATALOG_ENCODER_BACKEND", "auto")
+        if backend not in self.BACKENDS:
+            raise ValueError(f"Unknown encoder backend {backend!r}; use one of {', '.join(self.BACKENDS)}")
         if config["encoder"] == "minilm":
-            from sentence_transformers import SentenceTransformer
-            self.model = SentenceTransformer(model_path or config["name"], revision=None if model_path else config["revision"], trust_remote_code=False)
-            self.model.max_seq_length = config["max_seq_length"]
+            if backend == "auto":
+                try:
+                    import sentence_transformers  # noqa: F401
+                    backend = "sentence-transformers"
+                except ImportError:
+                    backend = "onnx"
+            if backend == "onnx":
+                self.onnx = OnnxMiniLM(config, model_path)
+            else:
+                from sentence_transformers import SentenceTransformer
+                self.model = SentenceTransformer(model_path or config["name"], revision=None if model_path else config["revision"], trust_remote_code=False)
+                self.model.max_seq_length = config["max_seq_length"]
         elif config["encoder"] != "hash-fixture":
             raise ValueError("This dataset cannot encode text queries")
+        self.backend = backend if config["encoder"] == "minilm" else "hash-fixture"
 
     def encode(self, texts: list[str]) -> np.ndarray:
+        if self.onnx is not None:
+            return self.onnx.encode(texts)
         if self.model is not None:
             return self.model.encode(texts, batch_size=64, normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=len(texts) > 100).astype(np.float32)
         # Offline test fixture ONLY. This is lexical hashing, not semantic AI.

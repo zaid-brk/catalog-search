@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 from contextlib import asynccontextmanager
+from functools import partial
 import json
 from pathlib import Path
 import time
@@ -138,11 +139,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--engine-url", default="http://127.0.0.1:8081")
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--model-path")
+    parser.add_argument("--encoder-backend", choices=Encoder.BACKENDS, help="Query encoder; default CATALOG_ENCODER_BACKEND or auto (sentence-transformers if installed, else ONNX)")
     args = parser.parse_args()
     import uvicorn
-    uvicorn.run(create_app(args.manifest, args.engine_url, model_path=args.model_path), host="127.0.0.1", port=args.port)
+    app = create_app(args.manifest, args.engine_url, model_path=args.model_path, encoder_factory=partial(Encoder, backend=args.encoder_backend))
+    uvicorn.run(app, host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

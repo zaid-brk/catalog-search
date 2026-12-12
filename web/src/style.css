@@ -99,7 +99,7 @@ fieldset:disabled .seg { cursor: default; }
 .status { font-size: 13px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; display: flex; align-items: center; gap: 8px; }
 .status::before { content: ""; width: 9px; height: 13px; background: currentColor; }
 .status[data-state=err] { color: var(--red); }
-.status[data-state=loading] { color: var(--term-muted); }
+.status[data-state=loading], .status[data-state=waking] { color: var(--term-muted); }
 .total { font-size: clamp(40px, 5vw, 64px); font-weight: 400; letter-spacing: -.03em; line-height: 1; margin: 20px 0 8px; white-space: nowrap; }
 .total .unit { font-size: .4em; letter-spacing: 0; }
 
@@ -172,7 +172,7 @@ fieldset:disabled .seg { cursor: default; }
 
 @media (prefers-reduced-motion: no-preference) {
   .cursor { animation: blink 1.2s steps(1) infinite; }
-  .status[data-state=searching]::before { animation: blink .5s steps(1) infinite; }
+  .status[data-state=searching]::before, .status[data-state=waking]::before { animation: blink .5s steps(1) infinite; }
   .bar { animation: grow .3s ease-out both; transform-origin: left; }
   .product { animation: rise .24s ease-out both; animation-delay: calc(var(--i) * 20ms); }
 }

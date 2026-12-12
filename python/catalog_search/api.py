@@ -4,11 +4,13 @@ import asyncio
 from contextlib import asynccontextmanager
 from functools import partial
 import json
+import os
 from pathlib import Path
 import time
 
 import httpx
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from typing import Literal
@@ -61,6 +63,9 @@ def create_app(manifest: Path, engine_url: str = "http://127.0.0.1:8081", web_di
             yield
 
     app = FastAPI(title="Catalog Search", version="0.1.0", lifespan=lifespan)
+    # Lets a separately hosted page (the static site) call this API. Off unless set.
+    if origins := os.environ.get("CORS_ORIGINS"):
+        app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in origins.split(",")], allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
 
     @app.get("/api/health")
     async def health():

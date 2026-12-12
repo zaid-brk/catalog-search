@@ -1,0 +1,10 @@
+*
+!CMakeLists.txt
+!engine
+!benchmarks/search_allocations.cpp
+!python/catalog_search
+!scripts/docker-start.sh
+!web
+web/node_modules
+web/dist
+**/__pycache__

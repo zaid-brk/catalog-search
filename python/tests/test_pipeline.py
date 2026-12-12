@@ -1,5 +1,7 @@
 import asyncio
+import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -177,6 +179,23 @@ class GatewayTests(unittest.TestCase):
                         self.assertEqual(empty.json()["hits"],[])
                         self.assertEqual((await client.get("/")).status_code,200)
         asyncio.run(scenario())
+
+
+ONNX_MODEL = os.environ.get("CATALOG_ONNX_MODEL", "")
+
+
+@unittest.skipUnless(ONNX_MODEL and Path(ONNX_MODEL, "onnx/model.onnx").is_file() and importlib.util.find_spec("onnxruntime"), "Set CATALOG_ONNX_MODEL to a MiniLM ONNX export and install onnxruntime")
+class OnnxEncoderTests(unittest.TestCase):
+    def test_onnx_matches_sentence_transformers(self):
+        from catalog_search.embeddings import MODEL_NAME
+        config = {"encoder": "minilm", "name": MODEL_NAME, "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41", "dimensions": 384, "max_seq_length": 256, "text_recipe": "title-description-4096-v1", "normalization": "l2"}
+        texts = ["winter boots", "usb c charger for laptop", "word " * 400]
+        onnx = Encoder(config, model_path=ONNX_MODEL, backend="onnx").encode(texts)
+        self.assertEqual(onnx.shape, (3, 384))
+        np.testing.assert_allclose(np.linalg.norm(onnx, axis=1), 1, atol=1e-5)
+        if importlib.util.find_spec("sentence_transformers"):
+            reference = Encoder(config, backend="sentence-transformers").encode(texts)
+            self.assertGreater(float((onnx * reference).sum(axis=1).min()), 0.999)
 
 
 if __name__=="__main__": unittest.main()

@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import "@fontsource-variable/instrument-sans";
 import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/600.css";
@@ -104,14 +105,17 @@ const milliseconds = (value: number) => `${value.toFixed(value < 1 ? 3 : 1)} ms`
 const modeLabels = { keyword: "Keyword", semantic: "Semantic", hybrid: "Hybrid" };
 const scoreLabels = { keyword: "BM25 score", semantic: "Cosine similarity", hybrid: "Rank fusion score" };
 let clusters = 0;
+// Empty when the gateway serves this page. Set at build time when the page is a
+// separate static site, so it loads instantly while the API is asleep.
+const API = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
 
-function setStatus(state: "loading" | "ready" | "searching" | "done" | "err") {
+function setStatus(state: "loading" | "waking" | "ready" | "searching" | "done" | "err", detail = "") {
   status.dataset.state = state;
-  status.textContent = { loading: "Loading", ready: "Ready", searching: "Searching", done: "Done", err: "Err" }[state];
+  status.textContent = { loading: "Loading", waking: "Waking", ready: "Ready", searching: "Searching", done: "Done", err: "Err" }[state] + detail;
 }
 function showError(message: string) { element("error-text").textContent = message; error.hidden = false; setStatus("err"); }
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(url, options);
+  const response = await fetch(API + url, options);
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
     try { const body = await response.json(); if (typeof body.detail === "string") message = body.detail; } catch { /* retain status */ }
@@ -220,9 +224,24 @@ form.addEventListener("submit", async event => {
   finally { submit.disabled = false; submit.textContent = "Search"; results.removeAttribute("aria-busy"); }
 });
 
+// A free Render service sleeps when idle and takes about a minute to wake.
+// Keep retrying /api/info for up to 3 minutes and show the wait instead of an error.
+async function loadInfo(): Promise<Info> {
+  const started = performance.now();
+  for (;;) {
+    try { return await fetchJson<Info>("/api/info"); }
+    catch (cause) {
+      const seconds = Math.round((performance.now() - started) / 1000);
+      if (seconds >= 180) throw cause;
+      setStatus("waking", ` ${seconds}s`);
+      await new Promise(resolve => setTimeout(resolve, 3000));
+    }
+  }
+}
+
 async function initialize() {
   try {
-    const info = await fetchJson<Info>("/api/info");
+    const info = await loadInfo();
     clusters = info.clusters;
     query.placeholder = `Search ${number(info.products)} products`;
     const options = document.createDocumentFragment();

@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: catalog-search
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      # Read-only public demo API, so any origin may call it.
+      - key: CORS_ORIGINS
+        value: "*"
+  # The page as a static site: served from Render's CDN, never sleeps, so it
+  # opens instantly while the API above wakes up.
+  - type: web
+    name: catalog-search-web
+    runtime: static
+    buildCommand: cd web && npm ci && npm run build
+    staticPublishPath: ./web/dist
+    envVars:
+      - key: NODE_VERSION
+        value: 22.12.0
+      - key: VITE_API_URL
+        value: https://catalog-search-q49s.onrender.com

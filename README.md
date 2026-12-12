@@ -2,6 +2,8 @@
 
 A product search engine built in C++ which I'm using to explore how vector search works, especially when queries also have filters.
 
+**Try it:** https://catalog-search-web.onrender.com
+
 The engine supports exact search and an IVF index that groups similar products together. You can search for a brand to filter by, change how many groups get searched, and compare the results and timings. There's also a simple planner that chooses between checking every eligible product and using the index.
 
 C++ handles vector indexing, filtering, and retrieval. Python handles data preparation, MiniLM embeddings, keyword ranking, and rank fusion. The Vite demo uses a FastAPI service to connect to the C++ API.
@@ -55,6 +57,26 @@ build/catalog build --input data/fixture/catalog.jsonl --output data/fixture/cat
 
 That fixture has 216 handwritten products and uses word hashing instead of a language model, the interface allows you to see which mode is running.
 
+## Deploy
+
+The repo deploys to [Render](https://render.com) for free: the API as a web service from the `Dockerfile`, and the page as a static site. The image runs the C++ engine and the gateway in one 512 MB container and encodes queries with the ONNX export of the same MiniLM model, so it doesn't need PyTorch.
+
+1. In the Render dashboard, choose **New**, then **Blueprint**, and connect this repository.
+2. Render reads `render.yaml` and creates the free Docker web service and the static site. Apply it and wait for the first deploy to finish.
+3. If your API URL differs, set `VITE_API_URL` on the static site to it and redeploy the static site.
+4. Open the static site's `onrender.com` URL.
+
+The build downloads the prebuilt 10,000-product catalog from the `data-esci-10000-v1` release and the model from Hugging Face, and checks both against fixed SHA-256 hashes. A free web service sleeps after 15 minutes without traffic. The static page still opens instantly and shows WAKING until the API is back, usually within a minute.
+
+To run the same image locally:
+
+```sh
+docker build -t catalog-search .
+docker run --rm -p 10000:10000 catalog-search
+```
+
+The catalog data is derived from the [Shopping Queries Dataset (ESCI)](https://github.com/amazon-science/esci-data) by Amazon Science, licensed under Apache 2.0. The release includes its license, notice, and a description of the changes.
+
 ## Tests
 
 ```sh
@@ -63,7 +85,7 @@ That fixture has 216 handwritten products and uses word hashing instead of a lan
 .venv-semantic/bin/python scripts/smoke_http.py
 ```
 
-The tests cover ranking, filters, invalid inputs, concurrent reads, index files, and comparison against a NumPy baseline. The HTTP test needs the offline fixture prepared first.
+The tests cover ranking, filters, invalid inputs, concurrent reads, index files, and comparison against a NumPy baseline. The HTTP test needs the offline fixture prepared first. The ONNX encoder test runs when `onnxruntime` is installed and `CATALOG_ONNX_MODEL` points to a folder holding the model's `onnx/model.onnx` and `tokenizer.json`.
 
 ## Benchmarks
 

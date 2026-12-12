@@ -2,6 +2,8 @@
 
 A product search engine built in C++ which I'm using to explore how vector search works, especially when queries also have filters.
 
+**Try it:** https://catalog-search-web.onrender.com
+
 The engine supports exact search and an IVF index that groups similar products together. You can search for a brand to filter by, change how many groups get searched, and compare the results and timings. There's also a simple planner that chooses between checking every eligible product and using the index.
 
 C++ handles vector indexing, filtering, and retrieval. Python handles data preparation, MiniLM embeddings, keyword ranking, and rank fusion. The Vite demo uses a FastAPI service to connect to the C++ API.
@@ -57,13 +59,14 @@ That fixture has 216 handwritten products and uses word hashing instead of a lan
 
 ## Deploy
 
-The repo deploys as one free [Render](https://render.com) web service from the `Dockerfile`. The image runs the C++ engine and the gateway in one 512 MB container and encodes queries with the ONNX export of the same MiniLM model, so it doesn't need PyTorch.
+The repo deploys to [Render](https://render.com) for free: the API as a web service from the `Dockerfile`, and the page as a static site. The image runs the C++ engine and the gateway in one 512 MB container and encodes queries with the ONNX export of the same MiniLM model, so it doesn't need PyTorch.
 
 1. In the Render dashboard, choose **New**, then **Blueprint**, and connect this repository.
-2. Render reads `render.yaml` and creates a free Docker web service. Apply it and wait for the first deploy to finish.
-3. Open the `onrender.com` URL it shows.
+2. Render reads `render.yaml` and creates the free Docker web service and the static site. Apply it and wait for the first deploy to finish.
+3. If your API URL differs, set `VITE_API_URL` on the static site to it and redeploy the static site.
+4. Open the static site's `onrender.com` URL.
 
-The build downloads the prebuilt 10,000-product catalog from the `data-esci-10000-v1` release and the model from Hugging Face, and checks both against fixed SHA-256 hashes. A free service sleeps after 15 minutes without traffic, so the first visit after that takes about 50 seconds while it starts again.
+The build downloads the prebuilt 10,000-product catalog from the `data-esci-10000-v1` release and the model from Hugging Face, and checks both against fixed SHA-256 hashes. A free web service sleeps after 15 minutes without traffic. The static page still opens instantly and shows WAKING until the API is back, usually within a minute.
 
 To run the same image locally:
 

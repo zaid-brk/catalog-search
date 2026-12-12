@@ -8,12 +8,12 @@ C++ handles vector indexing, filtering, and retrieval. Python handles data prepa
 
 ## Demo
 
-Hybrid search for "winter boots" with the Timberland brand filter on the 10,000-product Amazon ESCI catalog. The results panel shows the ranked products beside a breakdown of the search timings.
+Hybrid search for "winter boots" with the Timberland brand filter on the 10,000-product Amazon ESCI catalog. The timing readout sits above the ranked products.
 
 ![Hybrid search results for winter boots filtered to Timberland, with ranking and timing details](docs/screenshots/catalog-search-hybrid.png)
 
 <details>
-<summary>IVF search example from the earlier interface</summary>
+<summary>IVF search example</summary>
 
 The same query with IVF and eight clusters selected.
 

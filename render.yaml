@@ -4,5 +4,5 @@ services:
     runtime: docker
     plan: free
     dockerfilePath: ./Dockerfile
-    healthCheckPath: /api/info
+    healthCheckPath: /api/health
     autoDeploy: true

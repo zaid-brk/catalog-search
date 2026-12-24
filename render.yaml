@@ -6,6 +6,9 @@ services:
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
     autoDeploy: true
+    buildFilter:
+      ignoredPaths:
+        - personal-search/**
     envVars:
       # Read-only public demo API, so any origin may call it.
       - key: CORS_ORIGINS
@@ -17,6 +20,9 @@ services:
     runtime: static
     buildCommand: cd web && npm ci && npm run build
     staticPublishPath: ./web/dist
+    buildFilter:
+      ignoredPaths:
+        - personal-search/**
     envVars:
       - key: NODE_VERSION
         value: 22.12.0

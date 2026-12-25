@@ -60,7 +60,7 @@ class OfflineSearch(unittest.TestCase):
             (model / path.name).symlink_to(path)
         (model / "extra.json").write_text("{}")
         self.cli("--model", model, "search", self.index, QUESTION, error="Model mismatch")
-        sidecar = self.index / "passages.json"
+        sidecar = self.index / search.store.state(self.index)["version"] / "passages.json"
         data = sidecar.read_bytes()
         sidecar.write_bytes(data + b" ")
         self.cli("search", self.index, QUESTION, error="metadata do not match")

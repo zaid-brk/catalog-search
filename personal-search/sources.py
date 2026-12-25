@@ -60,7 +60,10 @@ def selected(roots):
             continue
         path = Path(os.path.abspath(Path(root).expanduser()))
         # Canonicalize the user's parent (e.g. /tmp on macOS), never a child link.
-        yield from visit(path.parent.resolve() / path.name)
+        if path.parent.resolve() != path.parent:
+            skip(path, "parent path changed to a symbolic link")
+            continue
+        yield from visit(path)
 
 
 def fingerprint(path):
@@ -71,7 +74,8 @@ def fingerprint(path):
         raise ValueError("not a regular file")
     with path.open("rb") as stream:
         checksum = hashlib.file_digest(stream, "sha256").hexdigest()
-    return dict(path=str(path), digest=checksum, modified=info.st_mtime_ns)
+    return dict(path=str(path), digest=checksum, modified=info.st_mtime_ns,
+                identity=f"{info.st_dev}:{info.st_ino}")
 
 
 def pdf_pages(path):

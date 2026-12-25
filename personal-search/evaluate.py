@@ -60,7 +60,7 @@ def fixture(root):
 
 def check(meta, worker, encoder, selected):
     docs = meta["documents"]
-    assert len(docs) == 6 and "never-index-this" not in json.dumps(meta)
+    assert len(docs) == 6 and "never-index-this" not in json.dumps(meta["passages"])
     assert all(Path(d["path"]).is_relative_to(selected) for d in docs.values())
     assert any(r["method"] == "ocr" and "89.99" in r["text"] for r in meta["passages"].values())
     assert sum(Path(d["path"]).name == "booking.txt" for d in docs.values()) == 2
@@ -86,7 +86,7 @@ def evaluate(root):
     start = perf_counter()
     search.build(selected, directory, search.DEFAULT_MODEL)
     print("Index seconds", round(perf_counter() - start, 3))
-    print("Index bytes", sum(p.stat().st_size for p in directory.iterdir()))
+    print("Index bytes", sum(p.stat().st_size for p in directory.rglob("*") if p.is_file()))
     encoder = search.load_encoder(search.DEFAULT_MODEL, search.configuration(search.DEFAULT_MODEL))
     with search.read_index(directory) as (meta, worker):
         check(meta, worker, encoder, selected)

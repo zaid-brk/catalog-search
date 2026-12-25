@@ -7,7 +7,7 @@ Run from the repository root after [setup](README.md).
   /usr/bin/env -i HOME="$HOME" PATH="$PATH" .venv-semantic/bin/python personal-search/evaluate.py --cold
 ```
 
-A synthetic Mac run indexed 37 passages from six documents in 3.12 seconds including model load and OCR. The two saved files totaled 90,945 bytes. Peak resident memory was 590.5 MiB for the evaluator and 583.8 MiB for the largest child, measured separately. The evaluator retained a model while launching other processes. These peaks should not be added as a single-process requirement.
+Before incremental updates, a synthetic Mac run indexed 37 passages from six documents in 3.12 seconds including model load and OCR. The two saved files totaled 90,945 bytes. Peak resident memory was 590.5 MiB for the evaluator and 583.8 MiB for the largest child, measured separately. The evaluator retained a model while launching other processes. These peaks should not be added as a single-process requirement.
 
 | Ranking | Top three | Missed question | Warm median / p95 (ms) | Fresh CLI median / p95 (s) |
 |---|---:|---|---:|---:|
@@ -20,3 +20,11 @@ A synthetic Mac run indexed 37 passages from six documents in 3.12 seconds inclu
 The eight fixed questions in evaluate.py were held out from indexing and clustering. A hit requires the expected filename and page, paragraph or line in the first three. The same cases also serve as regression checks. This is a small synthetic comparison with one known location per question. It does not establish a winner for real libraries.
 
 IVF probed two of six clusters. Warm timings cover 24 requests per configuration with the model already loaded, including source validation, worker startup, query encoding where applicable, ranking and location lookup. Fresh CLI timings cover eight separate launches per configuration including model loading and output generation. Nearest-rank p95 is the maximum of eight for the CLI. Other work was running on the Mac during the measurements.
+
+## Incremental updates
+
+In a separate offline test on this Mac, a fresh writer added 256 synthetic passages to a three-passage index in 3.597 seconds including model startup and publication. During that interval, 100 keyword queries for an unchanged passage took 11.73 ms median and 16.65 ms p95. Each query reopened the snapshot and C++ worker from an existing Python process. The largest child peak resident size was 561 MiB. The folder fixture with the embedding cache used 148,395 bytes in a separate run. Temporary directories and machine load affect these figures.
+
+Run test_updates.py as described in the README. Its interruption test exits a process just before publication. Python may report a semaphore cleanup warning from the terminated process.
+
+Keep immutable snapshots for now. The measured reads stayed responsive during this small rebuild. The measurements do not justify a mutable index or memory mapping yet. There is no append-only log to compact. Measure a larger corpus before revisiting the cost of rehashing source files, loading the vector cache and rebuilding the C++ index.

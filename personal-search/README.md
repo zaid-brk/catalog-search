@@ -43,6 +43,27 @@ The folder filter includes descendants. Dates include both endpoints in the Mac'
 
 Index only trusted local folders. The scanner skips symbolic links, unavailable macOS cloud placeholders and unsupported formats with a reason. It does not follow document links. A selected folder includes its subfolders and hidden files. Keep it off network mounts.
 
+## Keeping the index current
+
+Build a new index with this version to enable updates. Previous single-PDF and folder indexes remain readable. Their original folder permissions cannot be reconstructed from file paths alone.
+
+```sh
+python personal-search/search.py watch ~/PrivateIndex --interval 2 &
+watcher=$!
+python personal-search/search.py pause ~/PrivateIndex
+python personal-search/search.py retry ~/PrivateIndex
+python personal-search/search.py resume ~/PrivateIndex
+python personal-search/search.py remove ~/PrivateIndex ~/Reports
+kill "$watcher"
+```
+
+- Watch scans immediately and then waits the specified number of seconds after each pass. Restart it after closing the shell. One pass runs at a time, so edits during a rebuild are picked up together on the next scan. No login item or service is installed.
+- Pause persists across restarts and prevents ordinary updates from publishing. Retry performs one reconciliation even while paused. Resume clears the pause and runs a scan. Start watch again if the process has stopped.
+- Remove takes an original selection, including a file or folder that has since disappeared. Use non-overlapping selections. Removing a source denies new results immediately, then publishes a snapshot without its passages and vectors. It leaves originals alone. Already displayed text and open windows are outside the index. There is no answer cache.
+- Search and open check current files against the recorded identity, content hash and modification time. Stale results disappear while new passages wait for publication. Use the printed open command for a stable passage reference. A changed or removed passage cannot redirect to another result.
+
+Changed files are extracted again. Unchanged text reuses its embedding with the same model. The writer rebuilds the immutable C++ index, saves passage text for BM25, vectors and source metadata together, then atomically replaces the active snapshot reference. After an interrupted update, restart watch or run retry to clean partial snapshots and reconcile changes. This protects against process interruption, without promising recovery from disk failure.
+
 ## Single PDF demo
 
 Use a new directory for each run. The following shell function blocks outbound connections for each command and clears inherited credentials from the environment.
@@ -61,7 +82,7 @@ offline_pdf open "$demo/index" 27
 
 The open command shows the original PDF in a PDFKit window. Close it to return to the shell. Each command starts a fresh process. Search reuses the saved index.
 
-Recorded output from the synthetic offline demo, with model loading progress omitted:
+Excerpt from the original synthetic offline demo, with paths and open commands omitted:
 
 ```text
 Indexed 28 passages from 28 pages.
@@ -84,9 +105,9 @@ Opened page 27 of 28.
 
 ## Storage and limits
 
-Keep indexes in a private, local directory outside version control and cloud sync. The directory contains a vector index and a plaintext JSON file with the original path, document hash, quotes and character offsets into each extracted page. Passage IDs combine the document hash, page and offsets. Removing this directory removes the saved index and leaves the PDF intact. Queries passed on the command line may appear in shell history and process listings.
+Keep indexes in a private, local directory outside version control and cloud sync. The directory contains selected paths, a vector index, an embedding cache and a plaintext JSON file with the original path, document hash, quotes and character offsets into each extracted page. Passage IDs combine the document hash, page and offsets. Removing this directory removes the saved index and leaves the PDF intact. Queries passed on the command line may appear in shell history and process listings.
 
-Reindex into a new directory if the PDF moves, its contents change or the model changes. Search checks the source, metadata and model fingerprints. Encrypted PDFs are rejected. Pages with no usable text after OCR are skipped.
+Build a fresh index for a different model or new source selection. A renamed file within a watched folder is tracked automatically. Search checks the source, metadata and model fingerprints. Encrypted PDFs are rejected. Pages with no usable text after OCR are skipped.
 
 ## Tests
 
@@ -96,4 +117,6 @@ Run `python personal-search/evaluate.py` for the synthetic folder comparison, or
 ```sh
 /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-outbound)' \
   /usr/bin/env -i HOME="$HOME" PATH="$PATH" .venv-semantic/bin/python personal-search/test_search.py -v
+/usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-outbound)' \
+  /usr/bin/env -i HOME="$HOME" PATH="$PATH" .venv-semantic/bin/python personal-search/test_updates.py -v
 ```

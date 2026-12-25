@@ -3,16 +3,18 @@ import argparse
 from datetime import date
 import hashlib
 import json
-import math
+from functools import lru_cache
+import time
 import shlex
 import os
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
 import sources
+import snapshots as store
 
 os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,17 +29,12 @@ DEFAULT_MODEL = (Path.home() / ".cache/huggingface/hub" /
                  "models--sentence-transformers--all-MiniLM-L6-v2/snapshots" / REVISION)
 
 
-def digest(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
 def configuration(model):
     required = ("model.safetensors", "tokenizer.json", "config.json", "modules.json",
                 "1_Pooling/config.json")
     if not all((model / name).is_file() for name in required):
         raise ValueError("Missing local MiniLM. Follow personal-search/README.md setup or pass --model.")
-    files = {str(p.relative_to(model)): digest(p) for p in sorted(model.rglob("*"))
+    files = {str(p.relative_to(model)): store.digest(p) for p in sorted(model.rglob("*"))
              if p.is_file() and p.suffix in {".json", ".safetensors", ".txt", ".bin"}}
     return dict(encoder="minilm", name=MODEL_NAME, files=files, dimensions=384,
                 text_recipe="pdf-page-v1", max_seq_length=256, normalization="l2")
@@ -75,17 +72,29 @@ def extract(source):
     return [page["text"] for page in sources.pdf_pages(source)]
 
 
-def collect(paths, encoder):
+def collect(paths, get_encoder, old=None):
     records, documents = {}, {}
+    unchanged = {}
+    if old:
+        for key, row in old["passages"].items():
+            doc = old["documents"][row["document"]]
+            identity = (doc["identity"], doc["digest"], Path(doc["path"]).suffix.lower())
+            unchanged.setdefault(identity, {})[key.split(":", 1)[1]] = row
     for path in sources.selected(paths):
         try:
             doc = sources.fingerprint(path)
             doc_id = hashlib.sha256(os.fsencode(path)).hexdigest()
+            identity = (doc["identity"], doc["digest"], path.suffix.lower())
+            if identity in unchanged:
+                documents[doc_id] = doc
+                for suffix, row in unchanged[identity].items():
+                    records[f"{doc_id}:{suffix}"] = dict(row, document=doc_id)
+                continue
             rows = {}
             for section, (label, text, method) in enumerate(sources.sections(path)):
                 if not text.strip():
                     continue
-                for left, right, quote in passages(text, encoder.model.tokenizer, 256):
+                for left, right, quote in passages(text, get_encoder().model.tokenizer, 256):
                     location = label
                     if label.startswith("line "):
                         line = int(label.split()[1]) + text.count("\n", 0, left)
@@ -101,74 +110,119 @@ def collect(paths, encoder):
             records.update(rows)
         except (OSError, ValueError) as error:
             sources.skip(path, error)
-    if not records:
+    if not records and not old:
         raise ValueError("No text extracted from selected sources.")
-    return dict(documents=documents, model_id=encoder.model_id, passages=records)
-
-
-def validate(documents):
-    for doc in documents.values():
-        try:
-            if sources.fingerprint(Path(doc["path"])) == doc:
-                continue
-        except (OSError, ValueError):
-            pass
-        raise ValueError("Document or PDF changed or missing. Reindex before continuing.")
+    return dict(documents=documents, model_id=old["model_id"] if old else get_encoder().model_id,
+                passages=records)
 
 
 def build(source, directory, model, also=()):
     if directory.exists():
         raise ValueError("Choose a new index directory.")
+    roots = store.roots_for([source, *also], directory)
     encoder = load_encoder(model, configuration(model))
-    metadata = collect([source, *also], encoder)
-    records = metadata["passages"]
+    metadata = collect(roots, lambda: encoder)
     directory.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.TemporaryDirectory(dir=directory.parent) as temp:
         stage = Path(temp)
-        sidecar = stage / "passages.json"
-        sidecar.write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8")
-        inputs = stage / "vectors.jsonl"
-        with inputs.open("w") as stream:
-            print(json.dumps(dict(dimensions=384, model_id=encoder.model_id,
-                                  provenance=digest(sidecar))), file=stream)
-            keys = list(records)
-            for i in range(0, len(keys), 32):
-                batch = keys[i:i + 32]
-                vectors = encoder.encode([records[key]["text"] for key in batch])
-                for key, vector in zip(batch, vectors, strict=True):
-                    row = dict(id=key, title="Passage", brand=records[key]["document"],
-                               vector=vector.tolist())
-                    print(json.dumps(row, allow_nan=False), file=stream)
-        clusters = min(64, math.isqrt(len(records)))
-        subprocess.run([ENGINE, "build", "--input", inputs, "--output", stage / "index.csidx",
-                        "--clusters", str(clusters)], stdout=subprocess.DEVNULL, check=True)
-        inputs.unlink()
-        validate(metadata["documents"])
+        version, _ = store.write_generation(stage, metadata, {}, lambda: encoder)
+        if not all(store.current(doc, roots) for doc in metadata["documents"].values()):
+            raise ValueError("Document changed during indexing. Try again.")
+        files = [root for root in roots if Path(root).is_file()]
+        store.save(stage, dict(version, roots=roots, files=files, paused=False))
         stage.rename(directory)
-    print(f"Indexed {len(records)} passages from {len(metadata['documents'])} documents.")
+    print(f"Indexed {len(metadata['passages'])} passages from {len(metadata['documents'])} documents.")
+
+
+def update(directory, model, action, source=None, interval=2):
+    store.state(directory)
+    if action in ("pause", "resume", "remove"):
+        store.control(directory, action, source)
+        if action == "pause":
+            return
+
+    @lru_cache(maxsize=1)
+    def get_encoder():
+        try:
+            config = configuration(model)
+        except (OSError, ValueError) as error:
+            raise RuntimeError(str(error)) from error
+        if model_identity(config) != store.load(directory, store.state(directory))["model_id"]:
+            raise RuntimeError("Model mismatch. Use the original model or reindex.")
+        return load_encoder(model, config)
+
+    # Poll synchronously. Changes during a rebuild coalesce into one next scan.
+    while True:
+        try:
+            if store.state(directory).get("purge"):
+                store.refresh(directory, collect, get_encoder, purge_only=True)
+                continue
+            if action == "remove":
+                return
+            count = store.refresh(directory, collect, get_encoder, retry=action == "retry")
+            if count is not None:
+                print(f"Published snapshot. Encoded {count} new passages.", flush=True)
+        except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+            if action != "watch":
+                raise
+            get_encoder.cache_clear()
+            print(f"Update failed. Will retry: {error}", file=sys.stderr, flush=True)
+        if action != "watch":
+            return
+        time.sleep(interval)
+
+
+def legacy(directory):
+    data = (directory / "passages.json").read_bytes()
+    meta = json.loads(data)
+    if "documents" not in meta:
+        path = Path(meta["source"])
+        doc = sources.fingerprint(path)
+        if doc["digest"] != meta["document_id"]:
+            raise ValueError("PDF changed. Reindex before continuing.")
+        meta["documents"] = {"": doc}
+        for row in meta["passages"].values():
+            row.update(document="", section=row["page"] - 1, method="text",
+                       location=f"page {row['page']}")
+    return meta, hashlib.sha256(data).hexdigest()
 
 
 @contextmanager
 def read_index(directory):
-    data = (directory / "passages.json").read_bytes()
-    meta = json.loads(data)
-    with Worker(ENGINE, directory / "index.csidx") as worker:
-        info = worker.request({"info": True})
-        if (info["provenance"] != hashlib.sha256(data).hexdigest()
-                or info["model_id"] != meta["model_id"]):
-            raise ValueError("Index and passage metadata do not match.")
-        if "documents" not in meta:
-            # Read the original single-PDF format without rewriting the saved index.
-            path = Path(meta["source"])
-            doc = sources.fingerprint(path)
-            if doc["digest"] != meta["document_id"]:
-                raise ValueError("PDF changed. Reindex before continuing.")
-            meta["documents"] = {"": doc}
-            for row in meta["passages"].values():
-                row.update(document="", section=row["page"] - 1, method="text",
-                           location=f"page {row['page']}")
-        validate(meta["documents"])
+    with ExitStack() as stack:
+        managed = (directory / "state.json").exists()
+        with store.lock(directory, shared=True) if managed else ExitStack():
+            if managed:
+                control = store.state(directory)
+                base = directory / control["version"]
+                meta = store.load(directory, control)
+                meta["_directory"] = directory
+                checksum = control["metadata"]
+            else:
+                base = directory
+                meta, checksum = legacy(directory)
+            worker = None
+            if meta["passages"]:
+                worker = stack.enter_context(Worker(ENGINE, base / "index.csidx"))
+                info = worker.request({"info": True})
+                if info["provenance"] != checksum or info["model_id"] != meta["model_id"]:
+                    raise ValueError("Index and passage metadata do not match.")
         yield meta, worker
+
+
+def live_documents(meta, candidates=None):
+    roots = None
+    if "_directory" in meta:
+        control = store.state(meta["_directory"])
+        roots = control["roots"]
+    documents = meta["documents"]
+    return {key for key in (documents if candidates is None else candidates)
+            if store.current(documents[key], roots)}
+
+
+def live_hits(meta, hits):
+    live = live_documents(meta, {row["document"] for row in hits})
+    return [row for row in hits if row["document"] in live]
 
 
 def grouped(hits, records, limit):
@@ -188,7 +242,7 @@ def rank(meta, worker, question, encoder, mode="semantic", strategy="exact", pro
     if not question.strip():
         raise ValueError("Enter a question.")
     documents, records = meta["documents"], meta["passages"]
-    allowed = sources.eligible(documents, **filters)
+    allowed = sources.eligible(documents, **filters) & live_documents(meta)
     if not allowed:
         return []
     if mode != "semantic":
@@ -209,11 +263,13 @@ def rank(meta, worker, question, encoder, mode="semantic", strategy="exact", pro
         semantic.sort(key=lambda h: (-h["score"], h["row"]))
         semantic = semantic[:HYBRID_DEPTH]
         hits = semantic if mode == "semantic" else fuse_rankings(hits, semantic, HYBRID_DEPTH)
-    return grouped(hits, records, 3)
+    return live_hits(meta, grouped(hits, records, 3))
 
 
 def search(directory, model, question, mode, **options):
     with read_index(directory) as (meta, worker):
+        if len(meta["documents"]) == 1 and not live_documents(meta):
+            raise ValueError("Document or PDF changed or missing. Retry indexing.")
         encoder = None
         if mode != "keyword":
             config = configuration(model)
@@ -221,15 +277,24 @@ def search(directory, model, question, mode, **options):
                 raise ValueError("Model mismatch. Use the original model or reindex.")
             encoder = load_encoder(model, config)
         hits = rank(meta, worker, question, encoder, mode=mode, **options)
-        if not hits:
-            print("No matches.")
-        for number, row in enumerate(hits, 1):
-            path = Path(meta["documents"][row["document"]]["path"])
-            method = " (OCR)" if row["method"] == "ocr" else ""
-            print(f"{number}. {path.name}, {row['location']}{method}  [{path.parent}]")
-            print(row["text"])
-            token = list(meta["passages"]).index(row["id"]) + 1
-            print(shlex.join([sys.executable, __file__, "open", str(directory), f"hit-{token}"]), "\n")
+        with store.lock(directory, shared=True) if "_directory" in meta else ExitStack():
+            display(directory, meta, live_hits(meta, hits))
+
+
+def token_for(key):
+    return "hit-" + hashlib.sha256(key.encode()).hexdigest()[:24]
+
+
+def display(directory, meta, hits):
+    if not hits:
+        print("No matches.")
+    for number, row in enumerate(hits, 1):
+        path = Path(meta["documents"][row["document"]]["path"])
+        method = " (OCR)" if row["method"] == "ocr" else ""
+        print(f"{number}. {path.name}, {row['location']}{method}  [{path.parent}]")
+        print(row["text"])
+        print(shlex.join([sys.executable, __file__, "open", str(directory), token_for(row["id"])]), "\n")
+    sys.stdout.flush()
 
 
 def explicit_source(value):
@@ -260,7 +325,19 @@ def main():
     viewer = actions.add_parser("open")
     viewer.add_argument("directory", type=Path)
     viewer.add_argument("target")
+    for command in ("watch", "pause", "resume", "retry", "remove"):
+        control = actions.add_parser(command)
+        control.add_argument("directory", type=Path)
+        if command == "remove":
+            control.add_argument("source", type=explicit_source)
+        if command == "watch":
+            control.add_argument("--interval", type=int, default=2)
     args = parser.parse_args()
+    if args.action in ("watch", "pause", "resume", "retry", "remove"):
+        interval = getattr(args, "interval", 2)
+        if interval < 1:
+            parser.error("Watch interval must be at least one second.")
+        return update(args.directory, args.model, args.action, getattr(args, "source", None), interval)
     if args.action == "index":
         build(args.source, args.directory, args.model, args.also)
     elif args.action == "search":
@@ -271,14 +348,17 @@ def main():
         with read_index(args.directory) as (meta, _):
             rows = list(meta["passages"].values())
             if args.target.startswith("hit-"):
-                index = int(args.target[4:]) - 1
-                row = rows[index] if 0 <= index < len(rows) else None
+                row = next((r for key, r in meta["passages"].items()
+                            if token_for(key) == args.target), None)
+                if "_directory" not in meta and args.target[4:].isdigit():
+                    index = int(args.target[4:]) - 1
+                    row = rows[index] if 0 <= index < len(rows) else None
             else:
                 page = int(args.target)
                 row = next((r for r in rows if r.get("page") == page), None)
                 if len(meta["documents"]) != 1:
                     raise ValueError("Use the hit ID printed by search.")
-            if row is None:
+            if row is None or row["document"] not in live_documents(meta):
                 raise ValueError("No indexed passage on this page.")
             path = Path(meta["documents"][row["document"]]["path"])
         sources.open_section(path, row)
@@ -287,5 +367,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except KeyboardInterrupt:
+        sys.exit(130)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, KeyError) as error:
         sys.exit(f"Personal search: {error}")

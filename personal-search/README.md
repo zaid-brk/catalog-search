@@ -21,7 +21,7 @@ If MiniLM is missing, provision the pinned snapshot once while online. Skip this
 ```sh
 hf download sentence-transformers/all-MiniLM-L6-v2 \
   --revision 1110a243fdf4706b3f48f1d95db1a4f5529b4d41 \
-  --include '*.json' '*.txt' 'model.safetensors'
+  --include '*.json' --include '*.txt' --include 'model.safetensors'
 ```
 
 The default path is the standard Hugging Face cache under ~/.cache/huggingface/hub. For a trusted local snapshot elsewhere, add `--model /path/to/snapshot` before both `index` and `search`. Use the same snapshot for both. Tests use the default path.

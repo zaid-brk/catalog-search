@@ -232,22 +232,28 @@ def search(directory, model, question, mode, **options):
             print(shlex.join([sys.executable, __file__, "open", str(directory), f"hit-{token}"]), "\n")
 
 
+def explicit_source(value):
+    if not value.strip():
+        raise argparse.ArgumentTypeError("Choose an explicit source path.")
+    return value
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", type=Path, default=DEFAULT_MODEL)
     actions = parser.add_subparsers(dest="action", required=True)
     index = actions.add_parser("index")
-    index.add_argument("source")
+    index.add_argument("source", type=explicit_source)
     index.add_argument("directory", type=Path)
-    index.add_argument("--also", action="append", default=[])
+    index.add_argument("--also", type=explicit_source, action="append", default=[])
     query = actions.add_parser("search")
     query.add_argument("directory", type=Path)
     query.add_argument("question")
     query.add_argument("--mode", choices=MODES, default="semantic")
     query.add_argument("--strategy", choices=["exact", "ivf"], default="exact")
     query.add_argument("--probes", type=int, default=2)
-    query.add_argument("--folder", type=Path)
+    query.add_argument("--folder", type=lambda value: Path(explicit_source(value)))
     query.add_argument("--type", dest="kind", choices=sorted(sources.FORMATS))
     query.add_argument("--since", type=date.fromisoformat)
     query.add_argument("--until", type=date.fromisoformat)

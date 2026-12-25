@@ -31,6 +31,9 @@ def check_local(path):
 
 
 def selected(roots):
+    roots = list(roots)
+    if any(not str(root).strip() for root in roots):
+        raise ValueError("Choose an explicit source path.")
     seen = set()
 
     def visit(path):

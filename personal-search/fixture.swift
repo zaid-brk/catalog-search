@@ -40,9 +40,24 @@ var box = CGRect(x: 0, y: 0, width: 612, height: 792)
 let options: [String: Any] = kind == "protected" ? [kCGPDFContextOwnerPassword as String: "owner", kCGPDFContextUserPassword as String: "test"] : [:]
 let pdf = CGContext(output as CFURL, mediaBox: &box, options as CFDictionary)!
 let font = CTFontCreateWithName("Helvetica" as CFString, 16, nil)
-for (i, topic) in topics.enumerated() {
+let sample = kind == "mixed" ? ["Vector quantization compresses embeddings into codebooks.", "Scanned receipt total 89.99"] : (["scan", "blank"].contains(kind) ? [""] : topics)
+for (i, topic) in sample.enumerated() {
     pdf.beginPDFPage(nil)
-    if kind == "scan" {
+    if kind == "mixed" && i == 1 {
+        let raster = CGContext(data: nil, width: 1224, height: 1584, bitsPerComponent: 8,
+                               bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        raster.scaleBy(x: 2, y: 2)
+        raster.setFillColor(gray: 1, alpha: 1)
+        raster.fill(box)
+        raster.setFillColor(gray: 0, alpha: 1)
+        raster.textPosition = CGPoint(x: 50, y: 660)
+        let line = NSAttributedString(string: topic, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): font
+        ])
+        CTLineDraw(CTLineCreateWithAttributedString(line), raster)
+        pdf.draw(raster.makeImage()!, in: box)
+    } else if kind == "scan" {
         pdf.fill(CGRect(x: 70, y: 680, width: 220, height: 20))
     } else if kind != "blank" {
         let lines = ["Operating systems   /   Page \(i + 1)", ""] + topic.components(separatedBy: "\n")

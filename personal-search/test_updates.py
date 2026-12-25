@@ -112,6 +112,30 @@ class Updates(unittest.TestCase):
         self.assertEqual(store.state(self.index)["roots"], [])
         self.assertFalse(list(self.index.rglob("*.csidx")))
 
+    def test_filesystem_aliases(self):
+        alias = self.root / "REPORTS"
+        if not alias.exists() or not alias.samefile(self.folder):
+            self.skipTest("Case-sensitive filesystem")
+        for paths in ([self.folder, alias], [alias, self.file], [self.file, alias]):
+            with self.assertRaisesRegex(ValueError, "non-overlapping"):
+                store.roots_for(paths, self.index)
+        with self.assertRaisesRegex(ValueError, "outside selected"):
+            store.roots_for([self.folder], alias / "private" / "index")
+        search.update(self.index, self.model, "remove", alias)
+        self.assertFalse(self.hits("Monday"))
+        self.assertTrue(self.hits("Permanent"))
+
+    def test_cleanup_preserves_unmanaged_files(self):
+        folder = self.index / store.state(self.index)["version"]
+        extra = folder / ".DS_Store"
+        extra.write_bytes(b"synthetic")
+        self.file.write_text("Due Sunday")
+        self.assertEqual(self.refresh(), 1)
+        self.assertIsNone(self.refresh())
+        search.update(self.index, self.model, "remove", self.folder)
+        self.assertEqual(list(folder.iterdir()), [extra])
+        self.assertFalse(self.hits("Sunday"))
+
     def test_file_grant_does_not_expand(self):
         index = self.root / "one"
         with patch.object(search, "load_encoder", return_value=self.encoder):

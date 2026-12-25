@@ -1,5 +1,6 @@
 """One writer builds a private generation. Readers pin the loaded C++ worker."""
 from contextlib import contextmanager
+import errno
 import fcntl
 import hashlib
 import json
@@ -23,6 +24,19 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def contains(root, path):
+    # Path comparisons alone miss case and Unicode aliases on macOS.
+    if path.is_relative_to(root):
+        return True
+    for candidate in (path, *path.parents):
+        try:
+            if root.samefile(candidate):
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
 def roots_for(paths, directory):
     roots = []
     for name in paths:
@@ -31,12 +45,12 @@ def roots_for(paths, directory):
         raw = Path(os.path.abspath(Path(name).expanduser()))
         path = raw.parent.resolve() / raw.name
         sources.check_local(path)
-        if directory.resolve().is_relative_to(path):
+        if contains(path, directory.resolve()):
             raise ValueError("Keep the private index outside selected folders.")
-        if any(path.is_relative_to(p) or Path(p).is_relative_to(path) for p in roots):
+        if any(contains(p, path) or contains(path, p) for p in roots):
             raise ValueError("Choose non-overlapping sources.")
-        roots.append(str(path))
-    return roots
+        roots.append(path)
+    return [str(path) for path in roots]
 
 
 @contextmanager
@@ -70,7 +84,12 @@ def cleanup(directory, current):
         if path.name != current and VERSION.fullmatch(path.name) and not path.is_symlink():
             for name in ("index.csidx", "vectors.jsonl", "passages.json", "vectors.npy"):
                 (path / name).unlink(missing_ok=True)
-            path.rmdir()
+            try:
+                path.rmdir()
+            except OSError as error:
+                # Finder may add files that do not belong to the index.
+                if error.errno != errno.ENOTEMPTY:
+                    raise
 
 
 def current(doc, roots):
@@ -136,7 +155,13 @@ def control(directory, action, source=None):
             raw = Path(os.path.abspath(Path(source).expanduser()))
             path = str(raw.parent.resolve() / raw.name)
             if path not in data["roots"]:
-                raise ValueError("Specify one of the original selected sources.")
+                requested = Path(path)
+                sources.check_local(requested)
+                matches = [root for root in data["roots"] if Path(root).exists()
+                           and not Path(root).is_symlink() and requested.samefile(root)]
+                if len(matches) != 1:
+                    raise ValueError("Specify one of the original selected sources.")
+                path = matches[0]
             data["roots"].remove(path)
             if path in data["files"]:
                 data["files"].remove(path)

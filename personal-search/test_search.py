@@ -30,6 +30,15 @@ class OfflineSearch(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
+    def test_blank_selection_never_defaults_to_working_directory(self):
+        for empty in ["", "  "]:
+            self.cli("index", empty, self.index, error="explicit source path")
+            self.cli("index", self.source, self.index, "--also", empty, error="explicit source path")
+            self.cli("search", self.index, QUESTION, "--folder", empty, error="explicit source path")
+            with self.assertRaisesRegex(ValueError, "explicit source path"):
+                list(search.sources.selected([self.root, empty]))
+        self.assertFalse(self.index.exists())
+
     def test_saved_index(self):
         subprocess.run([FIXTURE, self.source], check=True)
         status = self.cli("index", self.source, self.index)

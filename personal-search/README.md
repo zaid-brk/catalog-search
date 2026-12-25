@@ -1,6 +1,6 @@
-# Search a text PDF offline on macOS
+# Search local documents offline on macOS
 
-Choose one local PDF per index. PDFKit extracts each page. MiniLM encodes overlapping passages of up to 256 tokens. The C++ worker ranks passages by exact vector search through local pipes. Search prints up to three quotes and their physical page numbers. No server or API key is needed.
+Select a file or folder, optionally adding more with `--also`. PDFKit extracts each page and Vision runs on pages without alphanumeric text. MiniLM encodes overlapping passages of up to 256 tokens. The C++ worker ranks passages by exact vector search through local pipes by default. Search prints up to three quotes and their physical page numbers. No server or API key is needed.
 
 ## Setup
 
@@ -26,7 +26,24 @@ hf download sentence-transformers/all-MiniLM-L6-v2 \
 
 The default path is the standard Hugging Face cache under ~/.cache/huggingface/hub. For a trusted local snapshot elsewhere, add `--model /path/to/snapshot` before both `index` and `search`. Use the same snapshot for both. Tests use the default path.
 
-## Demo
+## Search a folder
+
+Recompile both Swift tools after updating. Keep the index outside the selected folders. From the repository root with the virtual environment active, replace the example paths with your own.
+
+```sh
+python personal-search/search.py index ~/Lectures ~/PrivateIndex --also ~/Reports
+python personal-search/search.py search ~/PrivateIndex "Where did we describe the database architecture?" --mode hybrid
+python personal-search/search.py search ~/PrivateIndex "QX7RTL" --mode keyword --folder ~/Reports --type txt --since 2026-01-01 --until 2026-12-31
+python personal-search/search.py search ~/PrivateIndex "Papers about vector quantization" --strategy ivf --probes 2
+```
+
+Use the open command printed under a result. PDFs open on the physical page. The read-only viewer for other files selects the passage in the extracted text. DOCX locations count body paragraphs, including empty ones. UTF-8 Markdown and TXT use line numbers. Original layout, DOCX headers and embedded images are outside the text viewer's scope. OCR can make mistakes. Check codes against the original page.
+
+The folder filter includes descendants. Dates include both endpoints in the Mac's local time. File types are pdf, docx, md and txt. Both rankings use the same eligible files. Keyword uses the catalog's BM25 over passage text. Semantic uses MiniLM. Hybrid combines up to 50 candidates per ranking by reciprocal rank fusion. Overlapping excerpts from the same section are grouped. Use exact search for completeness. IVF searches only selected clusters and can miss a passage.
+
+Index only trusted local folders. The scanner skips symbolic links, unavailable macOS cloud placeholders and unsupported formats with a reason. It does not follow document links. A selected folder includes its subfolders and hidden files. Keep it off network mounts.
+
+## Single PDF demo
 
 Use a new directory for each run. The following shell function blocks outbound connections for each command and clears inherited credentials from the environment.
 
@@ -69,9 +86,12 @@ Opened page 27 of 28.
 
 Keep indexes in a private, local directory outside version control and cloud sync. The directory contains a vector index and a plaintext JSON file with the original path, document hash, quotes and character offsets into each extracted page. Passage IDs combine the document hash, page and offsets. Removing this directory removes the saved index and leaves the PDF intact. Queries passed on the command line may appear in shell history and process listings.
 
-Reindex into a new directory if the PDF moves, its contents change or the model changes. Search checks the source, metadata and model fingerprints. Encrypted PDFs are rejected. Pages without text are skipped. A PDF with no usable text needs OCR before indexing.
+Reindex into a new directory if the PDF moves, its contents change or the model changes. Search checks the source, metadata and model fingerprints. Encrypted PDFs are rejected. Pages with no usable text after OCR are skipped.
 
 ## Tests
+
+Run `python personal-search/evaluate.py` for the synthetic folder comparison, or add `--cold` to include 40 separate CLI launches. See [measurements](RESULTS.md).
+
 
 ```sh
 /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-outbound)' \

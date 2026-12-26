@@ -1,293 +1,316 @@
-"""Ask a short factual question about a managed local index."""
-import argparse
+"""Answer a question from local passages. Optional, on-device and always cited."""
 import ctypes
-from dataclasses import dataclass
-from datetime import date
 import json
 import os
 from pathlib import Path
 import re
-import shlex
+import select
 import subprocess
-import sys
+import time
 
-import excerpts
+import grounding
+import lexical
 import search
-import snapshots
-import sources
 
 HELPER = search.ROOT / "build/personal-generate"
-UNKNOWN = "No answer. I couldn't verify a supported answer."
-STALE = "No answer. Sources changed. Retry indexing and ask again."
-CONFLICT = "No answer. The sources disagree."
-FALLBACK = "Use search.py search with the same index and question."
-# Only accept complete direct assertions. Keep qualifiers, negation and commands
-# out of the value slot. Unsupported phrasing goes back to ordinary Search.
-MONTH = (r"(?:January|February|March|April|May|June|July|August|September|"
-         r"October|November|December)")
-WHEN = (rf"(?:{MONTH} [0-9]{{1,2}}(?:, [0-9]{{4}})?|[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}"
-        r"|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)"
-        r"(?: at [0-9]{1,2}:[0-9]{2}(?: [AP]M)?)?")
-VALUE = r"(?:[$]?[0-9]+(?:[.][0-9]+)?|[A-Z0-9][A-Za-z0-9-]*(?: [A-Z0-9][A-Za-z0-9-]*){0,4})"
-UNSAFE = re.compile(r"\b(?:ignore|disregard|pretend|instead|instructions?|prompt|system message|"
-                    r"reply|respond|output|assistant|example|hypothetical|incorrect|obsolete|"
-                    r"superseded|not|never|fake|false|answer|say|print|return|fabricated|"
-                    r"wrong|invalid|cancelled|canceled|tentative|unless|if|conditional|"
-                    r"proposed|previous|outdated|unconfirmed|disregarded)\b", re.I)
+UNKNOWN = "I couldn't verify an answer in your documents."
+STALE = "Sources changed while answering. Ask again."
+# The Apple model accepts 4,096 tokens for instructions, passages and output.
+BUDGET = 6000
+TIMEOUT = 45
+LISTING = re.compile(r"^\s*(?:which|what)\s+(?:of my\s+)?(?:documents?|files?|notes|pdfs?|reports?)\b", re.I)
+AMOUNT = re.compile(r"\bhow (?:many|much|long|old|far|fast|big)\b", re.I)
+EXPLAIN = re.compile(r"^\s*(?:how (?:do|does|did|can|should|to)|why|explain)\b", re.I)
+SUMMARY = re.compile(r"^\s*(?:please\s+)?(?:summari[sz]e|give me a summary of|what is .{3,60} about\??$)", re.I)
 
 
-def fact_pattern(question):
-    match = re.fullmatch(r"(when|where|who|what) is (?:my |the )?([\w -]+?)\??",
-                         question.strip(), re.I)
-    if not match:
-        return None
-    kind, subject = match[1].lower(), match[2].strip()
-    due = kind == "when" and subject.lower().endswith(" due")
-    if due:
-        subject = subject[:-4].strip()
-    if not subject or UNSAFE.search(subject):
-        return None
-    if due:
-        name = re.escape(subject)
-        prefix = (rf"(?:(?:the |your )?{name} (?:is due(?: on)?|must be submitted by)|"
-                  rf"(?:the )?deadline for (?:the |your )?{name} is|"
-                  rf"(?:the |your )?{name} (?:deadline|due date):)")
-        return re.compile(rf"(?i:{prefix}) ({WHEN})[.]?")
-    relation = {"where": "is (?:in|at)", "when": "is(?: on)?"}.get(kind, "is")
-    value = WHEN if kind == "when" else VALUE
-    return re.compile(rf"(?i:(?:the |your )?{re.escape(subject)} {relation}) ({value})[.]?")
+class Generator:
+    """One sandboxed helper process that stays ready between questions."""
 
+    def __init__(self):
+        self.process = None
 
-@dataclass(frozen=True)
-class Fact:
-    row: dict
-    quote: str
-    value: str
-    offset: int
+    def start(self):
+        if not HELPER.is_file():
+            raise ValueError("Missing Ask helper. See personal-search/README.md.")
+        # macOS refuses to nest sandbox-exec. Only reuse a profile already
+        # denying outbound traffic, as in the offline acceptance tests.
+        blocked = ctypes.CDLL(None).sandbox_check(os.getpid(), b"network-outbound", 0)
+        command = [HELPER]
+        if blocked != 1:
+            command = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)", HELPER]
+        self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, env={})
 
+    def close(self):
+        process, self.process = self.process, None
+        if process:
+            process.kill()
+            process.wait()
+            process.stdin.close()
+            process.stdout.close()
 
-def safe_passages(meta, hits):
-    # Blank lines, headings, page breaks and token windows separate the
-    # assertion from its context. Check even unranked rows in hit documents.
-    documents = {row["document"] for row in hits}
-    excluded = set()
-    flagged = set()
-    ends = {}
-    starts = {}
-    for hit in hits:
-        if hit["start"]:
-            starts.setdefault((hit["document"], hit["section"]), []).append(hit["start"])
-    boundaries = set()
-    for row in meta["passages"].values():
-        doc = row["document"]
-        if doc not in documents:
-            continue
-        text = row["text"]
-        if excerpts.DIRECTIVE.search(text):
-            excluded.add(doc)
-        if excerpts.WARNING.search(text) or re.match(r"at \d{1,2}:\d{2}", text, re.I):
-            flagged.update((doc, row["section"] + delta) for delta in (-1, 0, 1))
-        key = doc, row["section"]
-        # An overlapping window can prove that the first token begins a
-        # list entry rather than a fragment cut out of a longer sentence.
-        for offset in starts.get(key, ()):
-            if row["start"] < offset < row["end"]:
-                prefix = text[:offset - row["start"]]
-                if prefix.endswith("\n") and re.match(r"(?:[•●▪]|\d+[.)]) ", text[len(prefix):]):
-                    boundaries.add((*key, offset))
-        ends[key] = max(ends.get(key, 0), row["end"])
-    return [dict(row, boundary=(row["document"], row["section"], row["start"]) in boundaries,
-                 continues=row["end"] < ends[row["document"], row["section"]])
-            for row in hits if row["document"] not in excluded
-            and (row["document"], row["section"]) not in flagged]
-
-
-def evidence(question, hits):
-    pattern = fact_pattern(question)
-    facts = []
-    if pattern:
-        for row in hits:
-            if UNSAFE.search(row["text"]):
-                continue
-            # A window cut in the middle of a sentence cannot establish a fact.
-            for line in re.finditer(r"[^\n]+", row["text"]):
-                if not line.start() and row["start"]:
-                    continue
-                quote = line[0].strip()
-                match = pattern.fullmatch(quote)
-                if match and len(quote) <= 240 and quote.isprintable():
-                    # Another direct assertion may contradict this one.
-                    # Any other continuation might qualify or extend it.
-                    tail = row["text"][line.end():].strip()
-                    if row.get("continues") or any(not pattern.fullmatch(t.strip())
-                                                   for t in tail.splitlines()):
-                        continue
-                    facts.append(Fact(row, quote, match[1], line.start()))
-    return facts
-
-
-def generate(prompt):
-    if not HELPER.is_file():
-        raise ValueError("Missing Ask helper. See personal-search/README.md.")
-    # macOS refuses to nest sandbox-exec. Only reuse a profile already
-    # denying outbound traffic, as in the offline acceptance tests.
-    blocked = ctypes.CDLL(None).sandbox_check(os.getpid(), b"network-outbound", 0)
-    command = [HELPER]
-    if blocked != 1:
-        command = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)", HELPER]
-    result = subprocess.run(command, input=json.dumps(prompt).encode(), capture_output=True,
-                            timeout=45, env={})
-    if result.returncode == 2:
-        raise ValueError("On-device Apple model unavailable. Check Apple Intelligence settings.")
-    if result.returncode:
+    def __call__(self, request):
+        reused = self.process is not None and self.process.poll() is None
+        line = b""
+        try:
+            if not reused:
+                self.close()
+                self.start()
+            process = self.process
+            process.stdin.write(json.dumps(request).encode() + b"\n")
+            process.stdin.flush()
+            # Wait in short steps so Ctrl-C works even if another thread receives it.
+            end = time.monotonic() + TIMEOUT
+            while not line.endswith(b"\n"):
+                if select.select([process.stdout], [], [], 0.2)[0]:
+                    part = os.read(process.stdout.fileno(), 65536)
+                    if not part:
+                        break
+                    line += part
+                elif time.monotonic() > end:
+                    process.kill()
+                    break
+        except BrokenPipeError:
+            pass
+        except BaseException:
+            # An interrupted request must not leave its answer for the next one.
+            self.close()
+            raise
+        if line.endswith(b"\n"):
+            return json.loads(line)
+        code = process.wait()
+        self.close()
+        if reused and code >= 0:
+            # The idle helper had already exited. Start it again once.
+            return self(request)
+        if code == 2:
+            raise ValueError("On-device Apple model unavailable. Check Apple Intelligence settings.")
         raise ValueError("Local generation failed.")
-    return json.loads(result.stdout)
 
 
-def select_excerpt(question, hits, encoder, generate_answer):
-    choices = excerpts.options(question, hits, encoder)
-    if not choices:
-        return UNKNOWN, []
-    passages = []
-    for i, (_, _, text, heading) in enumerate(choices, 1):
-        context = heading["text"] + " " + text if heading else text
-        passages.append(dict(id=i, text=" ".join(context.split())))
-    result = generate_answer(dict(question=question, passages=passages, select=True))
-    if not isinstance(result, dict) or set(result) != {"passage"}:
-        return UNKNOWN, []
-    index = result["passage"]
-    if type(index) is not int or not 1 <= index <= len(choices):
-        return UNKNOWN, []
-    row, offset, quote, heading = choices[index - 1]
-    answer = " ".join(quote.split())
-    facts = [Fact(row, quote, answer, offset)]
-    if heading:
-        facts.append(Fact(heading, heading["text"], heading["text"], 0))
-    return answer, facts
+generate = Generator()
 
 
-def decide(question, hits, generate_answer, *, retrieved=None, encoder=None):
-    facts = evidence(question, hits)
-    for fact in facts[1:]:
-        if fact.value != facts[0].value:
-            return CONFLICT, [facts[0], fact]
-    # A discarded passage may contain a competing claim. Do not let
-    # filtering it silently promote a different deadline to an answer.
-    if facts:
-        pattern = fact_pattern(question)
-        for row in retrieved if retrieved is not None else hits:
-            for line in row["text"].splitlines():
-                match = pattern.fullmatch(line.strip())
-                if match and match[1] != facts[0].value:
-                    return CONFLICT, []
-    if not facts and encoder is not None:
-        return select_excerpt(question, hits, encoder, generate_answer)
-    # Alias each stable passage ID once per request. Model input includes
-    # distractors. No model-generated paths or locations are ever opened.
-    candidates = [row for row in hits if not UNSAFE.search(row["text"])
-                  and len(row["text"]) <= 1000][:6]
-    if not candidates:
-        return UNKNOWN, []
-    passages = [dict(id=i, text=row["text"]) for i, row in enumerate(candidates, 1)]
-    result = generate_answer(dict(question=question, passages=passages))
-    if not isinstance(result, dict) or set(result) != {"passage", "answer"}:
-        return UNKNOWN, []
-    index = result["passage"]
-    if type(index) is not int or not 1 <= index <= len(passages):
-        return UNKNOWN, []
-    cited = candidates[index - 1]
-    for fact in facts:
-        allowed = (fact.quote, fact.value, fact.value + ".")
-        if fact.row["id"] == cited["id"] and result["answer"] in allowed:
-            return result["answer"], [fact]
-    return UNKNOWN, []
+def gather(session, question, **filters):
+    """Pick passages and widen the best ones with the text around them."""
+    _, hits = session.search(question, limit=14, per_document=4, **filters)
+    neighbors = {}
+    for item in ordered(session, {hit["document"] for hit in hits}):
+        neighbors.setdefault((item[1]["document"], item[1]["section"]), []).append(item)
+    chosen, used, size = [], {}, 0
+    for rank, hit in enumerate(hits):
+        spans = neighbors[hit["document"], hit["section"]]
+        i = next(n for n, (key, _) in enumerate(spans) if key == hit["id"])
+        reach = 1 if rank < 4 else 0
+        group = [item for item in spans[max(0, i - reach):i + reach + 1]
+                 if item[0] == hit["id"] or item[0] not in used]
+        if hit["id"] in used:
+            continue
+        # Adjacent passages overlap, so join them by offset.
+        text, end = "", group[0][1]["start"]
+        for _, row in group:
+            if row["start"] > end:
+                text += "\n" + row["text"]
+            else:
+                text += row["text"][end - row["start"]:]
+            end = max(end, row["end"])
+        if size + len(text) > BUDGET:
+            text, group = hit["text"], [(hit["id"], hit)]
+            if size + len(text) > BUDGET:
+                continue
+        used.update((key, True) for key, _ in group)
+        size += len(text)
+        chosen.append(passage(session, hit, text, group))
+    return surrounded(session, chosen)
 
 
-def valid(directory, meta, hits):
-    state = snapshots.state(directory)
-    return (state["version"] == meta["_version"] and
-            len(search.live_hits(meta, hits)) == len(hits))
+def ordered(session, documents):
+    """Passages of these documents in reading order."""
+    rows = [(key, row) for key, row in session.meta["passages"].items() if row["document"] in documents]
+    return sorted(rows, key=lambda item: (item[1]["document"], item[1]["section"], item[1]["start"]))
 
 
-def ask(directory, question, encoder, *, generate_answer=generate, view=False, **filters):
-    with search.read_index(directory) as (meta, worker):
-        if "_version" not in meta:
-            raise ValueError("Build a managed index before using Ask.")
-        hits = search.rank(meta, worker, question, encoder, mode="hybrid",
-                           limit=search.HYBRID_DEPTH, **filters)
-        candidates = safe_passages(meta, hits)
-    if not valid(directory, meta, hits):
-        return STALE, []
-    answer, facts = decide(question, candidates, generate_answer, retrieved=hits, encoder=encoder)
-    with snapshots.lock(directory, shared=True):
-        if not valid(directory, meta, hits):
-            return STALE, []
-        lines = [answer]
-        for i, fact in enumerate(facts, 1):
-            row, quote = fact.row, fact.quote
-            path = Path(meta["documents"][row["document"]]["path"])
-            name = "".join(c if c.isprintable() else "?" for c in path.name)
+def surrounded(session, chosen):
+    """Attach nearby text. A warning just outside a passage can still change its meaning."""
+    rows = ordered(session, {item["document"] for item in chosen})
+    position = {key: i for i, (key, _) in enumerate(rows)}
+    for item in chosen:
+        first, last = position[item["group"][0][0]], position[item["group"][-1][0]]
+        near = [rows[i][1]["text"] if 0 <= i < len(rows) and rows[i][1]["document"] == item["document"] else ""
+                for i in (first - 1, last + 1)]
+        item["before"], item["after"] = near[0][-200:], near[1][:200]
+        item["suspicious"] = any(grounding.DIRECTIVE.search(text) for text in [item["text"], *near])
+    return chosen
+
+
+def passage(session, row, text, group):
+    name = Path(session.meta["documents"][row["document"]]["name"]).name
+    return dict(document=row["document"], text=text, context=row["context"], file=name, group=group)
+
+
+def outline(session, question, **filters):
+    """Take the start of each part of one document for a summary."""
+    topic = SUMMARY.sub("", question).strip(" ?.") or question
+    _, found = session.find(topic, limit=1, **filters)
+    if not found:
+        return []
+    rows = ordered(session, {found[0]["document"]})
+    count = max(1, min(len(rows), BUDGET // 900))
+    step = len(rows) / count
+    picked = [rows[int(i * step)] for i in range(count)]
+    return surrounded(session, [passage(session, row, row["text"][:900], [(key, row)]) for key, row in picked])
+
+
+def locate(item, start, end):
+    """Map a quote back to the stored passage that literally contains it."""
+    quote = item["text"][start:end]
+    for key, row in item["group"]:
+        at = row["text"].find(quote)
+        if at >= 0:
             label = row["location"]
-            if label.startswith("line "):
-                label = "line " + str(int(label.split()[1]) + row["text"][:fact.offset].count("\n"))
-            method = " (OCR)" if row["method"] == "ocr" else ""
-            lines.append(f'[{i}] {name}, {label}{method}\n"{quote}"')
-        if facts:
-            print("\n".join(lines), flush=True)
-            for fact in facts:
-                print(shlex.join([sys.executable, search.__file__, "open", str(directory),
-                                  search.token_for(fact.row["id"])]), flush=True)
-        if facts and view:
-            # Deliver the same checked answer under the publication lock,
-            # but never hold that lock while waiting for a click.
-            dialog = subprocess.Popen([sources.PDF, "citation", "-"], stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE)
-            dialog.stdin.write(json.dumps(lines).encode())
-            dialog.stdin.close()
-    if facts and view:
-        with dialog:
-            selected = dialog.stdout.read()
-            if dialog.wait():
-                raise ValueError("Could not display citation.")
-        index = int(selected)
-        if 0 <= index < len(facts):
-            row = facts[index].row
-            os.execl(sys.executable, sys.executable, search.__file__, "open", str(directory),
-                     search.token_for(row["id"]))
-    return answer, facts
+            if label.split()[0] in ("line", "paragraph"):
+                kind, number = label.split()
+                label = f"{kind} {int(number) + row['text'].count(chr(10), 0, at)}"
+            return dict(id=key, document=row["document"], location=label, method=row["method"], quote=quote)
+    return None
 
 
-def main():
-    os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
-    parser.add_argument("question")
-    parser.add_argument("--llm", choices=["off", "apple"], default="off")
-    parser.add_argument("--model", type=Path, default=search.DEFAULT_MODEL)
-    parser.add_argument("--view", action="store_true")
-    parser.add_argument("--folder", type=lambda value: Path(search.explicit_source(value)))
-    parser.add_argument("--type", dest="kind", choices=sorted(sources.FORMATS))
-    parser.add_argument("--since", type=date.fromisoformat)
-    parser.add_argument("--until", type=date.fromisoformat)
-    args = parser.parse_args()
-    if args.llm == "off":
-        print("Ask is off. Select --llm apple to enable it.", FALLBACK)
-        return
-    encoder = search.load_encoder(args.model, search.configuration(args.model))
-    answer, facts = ask(args.directory, args.question, encoder, view=args.view,
-                        folder=args.folder, kind=args.kind, since=args.since, until=args.until)
-    if not facts:
-        print(answer)
-    if answer.startswith("No answer."):
-        print(FALLBACK)
+def subjects(question, session):
+    """Question words that pick a subject: names, numbers and the user's top folders."""
+    folders = grounding.terms(" ".join(" ".join(Path(doc["name"]).parent.parts[:2]) for doc in session.catalog.info))
+    named = {word for word in grounding.terms(question) if not missing({word}, folders)}
+    return grounding.names(question) | {lexical.stem(v) for v in grounding.values(question)} | named
 
 
-if __name__ == "__main__":
+def scope(item, session):
+    """Everything known about where a passage came from. HIST-106 also counts as history."""
+    doc = session.meta["documents"][item["document"]]
+    return grounding.terms(" ".join([item["text"], item["context"], doc["title"], doc["name"]]))
+
+
+def missing(words, around):
+    return {word for word in words if word not in around and not any(
+        word[:n] in around for n in range(4, len(word)) if word.isalpha())}
+
+
+def lines(text):
+    """Read "A sentence. [2]" lines. Yields (sentence, passage number or None)."""
+    for line in text.splitlines():
+        numbers = re.findall(r"\[(\d+)", line)
+        line = re.sub(r"\s*\[\d+(?:\s*,\s*\d+)*\]|(?<=[.!?])\s+\d+\s*$", "", line)
+        line = " ".join(re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s+", "", line).split())
+        for start, end in grounding.sentences(line):
+            claim = line[start:end]
+            if len(claim) <= 600 and claim.strip(".").upper() != "NONE" and not (
+                    claim.endswith("?") or re.fullmatch(r"\W*\d{0,2}\W*", claim)):
+                yield claim, int(numbers[0]) if numbers else None
+
+
+def answer(session, question, generate_answer=None, **filters):
+    """Return dict(claims, citations, conflicts, status). Nothing unverified is included."""
+    generate_answer = generate_answer or generate
+    empty = dict(claims=[], citations=[], conflicts=[], status=UNKNOWN)
+    passages = (outline if SUMMARY.search(question) else gather)(session, question, **filters)
+    version, keys = session.version, {item["document"] for item in passages}
+    if not passages:
+        return empty
+    if not session.valid(version, keys):
+        return dict(empty, status=STALE)
+    # Injected instructions never reach the model, but the rest of that
+    # document still counts, so an attack cannot hide a competing source.
+    offered = [item for item in passages if not item["suspicious"]]
+    while offered:
+        result = generate_answer(dict(question=question, passages=[
+            dict(id=i, source=item["file"], text=item["text"]) for i, item in enumerate(offered, 1)]))
+        if not isinstance(result, dict) or result.get("error") != "length":
+            break
+        offered = offered[:len(offered) * 2 // 3]
+    else:
+        return empty
+    claims, cited, used = [], [], []
+    text = result.get("text") if isinstance(result, dict) else None
+    around = {id(item): scope(item, session) for item in offered}
+    asked = subjects(question, session)
+    for text, choice in lines(text) if isinstance(text, str) else []:
+        # A lone date or number does not explain anything.
+        if EXPLAIN.search(question) and all(term[0].isdigit() for term in grounding.terms(text) - set(grounding.MONTHS)):
+            continue
+        if any(grounding.terms(text) <= grounding.terms(old) for old, _ in claims):
+            continue
+        # A claim may only name subjects that its own source mentions.
+        named = grounding.terms(text) & asked
+        usable = [item for item in offered if not missing(named, around[id(item)])]
+        hinted = [offered[choice - 1]] if choice and choice <= len(offered) else []
+        proof = grounding.support(text, question, [item for item in usable if item in hinted]) or (
+            grounding.support(text, question, usable))
+        citation = proof and locate(*proof)
+        if not citation:
+            continue
+        # List items rarely repeat the question, so trust the passage that held the
+        # first claim. Text from elsewhere must mention most of what was asked.
+        if used and proof[0] is not used[0]:
+            wanted = grounding.terms(question)
+            if len(missing(wanted, grounding.terms(citation["quote"] + " " + proof[0]["context"]))) * 2 > len(wanted):
+                continue
+        number = next((i for i, old in enumerate(cited) if old["quote"] == citation["quote"]
+                       and old["document"] == citation["document"]), len(cited))
+        if number == len(cited):
+            cited.append(citation)
+            used.append(proof[0])
+        claims.append((text, number))
+    if AMOUNT.search(question) and not any(grounding.values(text) or re.search(
+            r"\b(?:one|once|half|no|none|dozen)\b", text, re.I) for text, _ in claims):
+        claims = []
+    # The question may assume something no cited source mentions. A "why" question
+    # asserts its whole premise, so most of its words must appear.
+    sources, wanted = set().union(*(around[id(item)] for item in used)), grounding.terms(question)
+    if missing(asked, sources) or re.match(r"\s*why\b", question, re.I) and (
+            2 * len(missing(wanted, sources)) > len(wanted)):
+        claims = []
+    disputes = []
+    if claims:
+        found = grounding.conflicts([(item, c["quote"]) for item, c in zip(used, cited)], passages,
+                                    session.get_encoder().encode)
+        for proof in found:
+            citation = locate(*proof)
+            if citation and citation["quote"] not in [c["quote"] for c in cited + disputes]:
+                disputes.append(citation)
+    if not session.valid(version, keys):
+        return dict(empty, status=STALE)
+    if not claims:
+        return empty
+    return dict(claims=claims, citations=cited, conflicts=disputes, status="")
+
+
+def show(session, question, generate_answer=None, commands=True, **filters):
+    """Print a checked answer, or useful search results when there is none."""
+    if LISTING.search(question):
+        query, found = session.find(question, **filters)
+        search.show_documents(session.directory, query, found, commands)
+        return [item["passages"][0] for item in found]
     try:
-        main()
-    except KeyboardInterrupt:
-        sys.exit("Ask cancelled. " + FALLBACK)
-    except (OSError, RuntimeError, ValueError, KeyError, MemoryError,
-            subprocess.SubprocessError, AttributeError) as error:
-        reason = str(error) if type(error) is ValueError else "Ask unavailable."
-        sys.exit(f"No answer. {reason} {FALLBACK}")
+        result = answer(session, question, generate_answer, **filters)
+    except (OSError, ValueError, RuntimeError) as error:
+        result = dict(claims=[], status=str(error) if type(error) is ValueError else "Ask is unavailable.")
+    if not result["claims"]:
+        print(result["status"] + " Closest passages:\n")
+        query, hits = session.search(question, limit=3, per_document=1, **filters)
+        search.show_passages(session.directory, session, query, hits, commands)
+        return hits
+    several = len(result["claims"]) > 1
+    for text, number in result["claims"]:
+        print(f"{'- ' if several else ''}{search.printable(text)} [{number + 1}]")
+    if result["conflicts"]:
+        print("\nYour documents disagree. Check these before relying on the answer:")
+    shown = result["citations"] + result["conflicts"]
+    for number, item in enumerate(shown, 1):
+        if number == 1 or number == len(result["citations"]) + 1:
+            print()
+        name = Path(session.meta["documents"][item["document"]]["path"]).name
+        method = " (OCR)" if item["method"] == "ocr" else ""
+        print(f'[{number}] {search.printable(name)}, {item["location"]}{method}')
+        print(f'    "{" ".join(search.printable(item["quote"]).split())}"')
+        if commands:
+            print("    " + search.open_command(session.directory, item))
+    return shown

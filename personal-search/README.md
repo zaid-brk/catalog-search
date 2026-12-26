@@ -120,3 +120,37 @@ Run `python personal-search/evaluate.py` for the synthetic folder comparison, or
 /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-outbound)' \
   /usr/bin/env -i HOME="$HOME" PATH="$PATH" .venv-semantic/bin/python personal-search/test_updates.py -v
 ```
+
+## Optional offline Ask
+
+Ask requires a managed index, macOS 26 with Apple Intelligence already enabled and its on-device model available, and an SDK with Foundation Models. Search does not depend on this helper. Compile with the current macOS SDK. From the repository root after setup, try the synthetic assignment.
+
+```sh
+source .venv-semantic/bin/activate
+swiftc personal-search/generate.swift -o build/personal-generate
+swiftc personal-search/fixture.swift -o build/personal-fixture
+swiftc personal-search/pdf.swift -o build/personal-pdf
+demo=$(mktemp -d)
+build/personal-fixture "$demo/Assignment 4.pdf" assignment
+python personal-search/search.py index "$demo/Assignment 4.pdf" "$demo/index"
+question="When is my operating systems assignment due?"
+python personal-search/ask.py "$demo/index" "$question" --llm apple --view
+python personal-search/search.py search "$demo/index" "$question" --mode hybrid
+```
+
+Use Open source to jump to page 2. Omit `--view` for terminal output only. The printed open command checks the stable passage again before opening. Press Ctrl-C to cancel. Drop `--llm apple` to keep Ask off. There is no persistent setting, answer cache, download, network listener or cloud fallback. If the model is missing, busy or fails, use the last command. The optional `--model` path selects MiniLM only. Ask accepts the same folder, type and date filters as Search.
+
+Ask uses hybrid exact retrieval and checks up to 50 grouped results for conflicting values. It sends at most six short passages to a new on-device session through a local pipe. The helper gets no tools or inherited credentials and runs with outbound networking denied. The app maps each numbered reference back to its retrieved passage. A generated answer must match a complete short value or statement about the requested subject. The app supplies the exact quote and location, then checks the snapshot, permissions and file fingerprints again before output.
+
+This is conservative English fact extraction. Try "When is the history essay due?", "What is the hotel code?", "Where is the seminar?" or "Who is the project lead?". It expects a direct statement on its own line with the same subject. Paraphrases, wrapped lines, unsupported formats and suspicious instructions can lead to refusal. Conflicts outside the retrieved passages or recognized wording can be missed. A source can itself be wrong, malicious or misread by OCR. Check the original before relying on an answer.
+
+Run the offline checks below after compiling the helpers. The second command exercises the actual system model. See [measurements and limitations](RESULTS.md).
+
+```sh
+offline_test() {
+  /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-outbound)' \
+    /usr/bin/env -i HOME="$HOME" PATH="$PATH" .venv-semantic/bin/python "$@"
+}
+offline_test personal-search/test_ask.py -v
+offline_test personal-search/evaluate_ask.py
+```

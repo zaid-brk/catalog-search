@@ -40,7 +40,15 @@ var box = CGRect(x: 0, y: 0, width: 612, height: 792)
 let options: [String: Any] = kind == "protected" ? [kCGPDFContextOwnerPassword as String: "owner", kCGPDFContextUserPassword as String: "test"] : [:]
 let pdf = CGContext(output as CFURL, mediaBox: &box, options as CFDictionary)!
 let font = CTFontCreateWithName("Helvetica" as CFString, 16, nil)
-let sample = kind == "mixed" ? ["Vector quantization compresses embeddings into codebooks.", "Scanned receipt total 89.99"] : (["scan", "blank"].contains(kind) ? [""] : topics)
+let assignment = ["Read the submission guidelines.",
+                  "The operating systems assignment is due November 18 at 11:59 PM."]
+let sample: [String]
+switch kind {
+case "assignment": sample = assignment
+case "mixed": sample = ["Vector quantization compresses embeddings into codebooks.", "Scanned receipt total 89.99"]
+case "scan", "blank": sample = [""]
+default: sample = topics
+}
 for (i, topic) in sample.enumerated() {
     pdf.beginPDFPage(nil)
     if kind == "mixed" && i == 1 {

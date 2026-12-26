@@ -197,6 +197,7 @@ def read_index(directory):
                 base = directory / control["version"]
                 meta = store.load(directory, control)
                 meta["_directory"] = directory
+                meta["_version"] = control["version"]
                 checksum = control["metadata"]
             else:
                 base = directory
@@ -238,7 +239,7 @@ def grouped(hits, records, limit):
     return picked
 
 
-def rank(meta, worker, question, encoder, mode="semantic", strategy="exact", probes=2, **filters):
+def rank(meta, worker, question, encoder, mode="semantic", strategy="exact", probes=2, limit=3, **filters):
     if not question.strip():
         raise ValueError("Enter a question.")
     documents, records = meta["documents"], meta["passages"]
@@ -263,7 +264,7 @@ def rank(meta, worker, question, encoder, mode="semantic", strategy="exact", pro
         semantic.sort(key=lambda h: (-h["score"], h["row"]))
         semantic = semantic[:HYBRID_DEPTH]
         hits = semantic if mode == "semantic" else fuse_rankings(hits, semantic, HYBRID_DEPTH)
-    return live_hits(meta, grouped(hits, records, 3))
+    return live_hits(meta, grouped(hits, records, limit))
 
 
 def search(directory, model, question, mode, **options):

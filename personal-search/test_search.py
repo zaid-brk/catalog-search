@@ -3,6 +3,7 @@ from datetime import date, datetime
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -251,6 +252,16 @@ class Discovery(Search):
             session.find("sourdough")
         self.assertIsNone(session.worker)
         self.assertEqual(session.find("rain jacket")[1][0]["score"], before)
+
+    def test_session_survives_a_dead_worker(self):
+        session = self.session()
+        before = session.find("rain jacket")[1][0]["score"]
+        for sent in (signal.SIGTERM, signal.SIGKILL):
+            session.worker.process.send_signal(sent)
+            session.worker.process.wait()
+            self.assertEqual(session.find("rain jacket")[1][0]["score"], before)
+        session.worker.process.kill()
+        session.close()
 
     def test_edit_that_keeps_size_and_date_is_noticed(self):
         session = self.session()

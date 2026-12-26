@@ -45,7 +45,7 @@ Those first two led to stricter checks after the held-out run. An independent re
 
 A second reviewer aimed 25 questions at the revised checks. Of 15 answerable ones, 10 were right, three wrong, one was not a real answer and one was declined. Of 10 unanswerable ones, eight were declined. Two invented course policies led to one more fix, and now decline. Expect more errors in daily use than the table suggests.
 
-With every later fix, the held-out questions give 24 answers, 21 complete, and 14 of 14 declined. The one lost was a circular definition that the pattern had counted as complete. Development questions give 31 complete and 10 of 10 declined. Neither is a held-out result any more. The table above is from `bbe345b`.
+With every later fix, checking the same saved model output again, the held-out questions give 24 answers, 21 complete, and 14 of 14 declined. The one lost was a circular definition that the pattern had counted as complete. Development questions give 31 complete and 10 of 10 declined. Neither is a held-out result any more. The table above is from `bbe345b`.
 
 An earlier hand count of 36 development answers found 28 good, four partial and four wrong or unhelpful.
 

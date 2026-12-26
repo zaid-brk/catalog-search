@@ -81,6 +81,7 @@ class Grounding(unittest.TestCase):
                 ("Homework 3 is worth 20 points.", "Homework 4 is worth 25 points.", False),
                 ("Rent is 900 dollars, due on day 5.", "Rent is 950 dollars, due on day 5.", True),
                 ("The copy took 186.491495 seconds.", "The copy took 186.49 seconds.", False),
+                ("The exam is May 5.", "the exam is may 9", True),
                 ("The copy took 186.491495 seconds.", "The copy took 186.52 seconds.", True),
                 ("The essay is due December 10.", "The essay is due Dec 10 at 5 PM.", False)]:
             self.assertEqual(grounding.disagree(a, b, "What does it say?"), expected, (a, b))

@@ -63,7 +63,7 @@ def values(text):
 
     def date(match):
         month, day = (match[1], match[2]) if match[1] else (match[4], match[3])
-        if month in ("may", "march", "mar"):
+        if match[3] and month in ("may", "march", "mar"):
             return match[0]
         found.add(f"{[m[:3] for m in MONTHS].index(month[:3].lower()) + 1}/{int(day)}")
         return " "

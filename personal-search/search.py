@@ -1,9 +1,11 @@
 """Find documents and passages offline. No server, downloads or generated answers."""
 import argparse
 from collections import Counter
+import contextlib
 from datetime import date
 from functools import lru_cache
 import hashlib
+import io
 import os
 from pathlib import Path
 import shlex
@@ -160,6 +162,7 @@ def update(directory, model, action, source=None, interval=2):
             raise RuntimeError("Model mismatch. Use the original model or reindex.")
         return load_encoder(model, config)
 
+    shown = ""
     # Poll synchronously. Changes during a rebuild coalesce into one next scan.
     while True:
         try:
@@ -168,7 +171,15 @@ def update(directory, model, action, source=None, interval=2):
                 continue
             if action == "remove":
                 return
-            count = store.refresh(directory, collect, get_encoder, retry=action in ("retry", "update"))
+            notes = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(notes):
+                    count = store.refresh(directory, collect, get_encoder, retry=action in ("retry", "update"))
+            finally:
+                # Watching repeats the scan, so only show skipped files when the list changes.
+                if notes.getvalue() != shown:
+                    shown = notes.getvalue()
+                    print(shown, end="", file=sys.stderr, flush=True)
             if count is not None:
                 print(f"Published snapshot. Encoded {count} new passages.", flush=True)
             elif action == "update":
@@ -202,12 +213,19 @@ class Session:
         self.close()
 
     def close(self):
-        if self.worker:
-            self.worker.close()
-            self.worker = None
+        worker, self.worker = self.worker, None
+        if worker:
+            try:
+                worker.close()
+            except (OSError, RuntimeError):
+                # Ctrl-C in a terminal reaches the worker too. It only reads, so nothing is lost.
+                worker.process.kill()
+                worker.process.wait()
 
     def refresh(self):
         control = store.state(self.directory)
+        if self.worker and self.worker.process.poll() is not None:
+            self.version = None
         if control["version"] != self.version:
             with store.lock(self.directory, shared=True):
                 control = store.state(self.directory)

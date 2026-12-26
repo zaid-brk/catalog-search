@@ -80,7 +80,7 @@ To choose different folders, build a new index and delete the old directory. Ind
 
 The model only drafts an answer. Code then checks each line against your documents and drops any line that fails.
 
-- Every number, date and name must appear in one short quote or its headings, along with most of the other words. "December 1" counts as one value.
+- Every number, date and name must appear in one short quote or its headings, along with most of the other words. A name can also come from your question, and a number from both your question and the file name. "December 1" counts as one value.
 - If the question names a course, person or number, the source of each line must mention it. A comparison may take each side from a different source.
 - The quote cannot reverse the line, and cannot sit under a label such as "obsolete" or before a condition such as "only if approved".
 - Text matching common patterns of instructions to a model is not sent to it. Unusual wording can get through. The document can still show up as a disagreement.

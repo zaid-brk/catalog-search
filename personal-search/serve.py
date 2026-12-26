@@ -12,7 +12,6 @@ import signal
 import sys
 
 import ask
-import discover
 import grounding
 import lexical
 import search
@@ -46,7 +45,7 @@ def place(session, row, terms=()):
 
 def documents(session, text):
     query, found = session.find(text, limit=8)
-    close = any(discover.close(item["features"]) for item in found)
+    close = any(item["close"] for item in found)
     return dict(kind="documents", corrected=query.corrected, close=close, documents=[dict(
         place(session, item["passages"][0], query.terms),
         type=item["info"]["kind"], modified=item["info"]["modified"] / 1e9, why=search.reasons(query, item),

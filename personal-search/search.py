@@ -338,8 +338,10 @@ class Session:
                 continue
             rows = np.flatnonzero(catalog.owner == i)
             best = rows[np.argsort(-passages[rows], kind="stable")[:3]]
-            found.append(dict(document=catalog.docs[i], info=doc, score=float(scores[i]), copies=[],
-                              features={name: float(value[i]) for name, value in features.items()},
+            signals = {name: float(value[i]) for name, value in features.items()}
+            found.append(dict(document=catalog.docs[i], info=doc, score=float(scores[i]), copies=[], features=signals,
+                              # Keyword mode lists only files with a matching word, so there is nothing to warn about.
+                              close=options.get("mode") == "keyword" or discover.close(query, signals),
                               passages=[dict(catalog.rows[r], id=catalog.ids[r]) for r in best]))
         return query, found
 
@@ -452,7 +454,7 @@ def show_documents(directory, query, found, commands=True):
     show_query(query)
     if not found:
         print("No matches.")
-    elif not any(discover.close(item["features"]) for item in found):
+    elif not any(item["close"] for item in found):
         print("No close match. These are the nearest:")
     for number, item in enumerate(found, 1):
         doc, row = item["info"], item["passages"][0]

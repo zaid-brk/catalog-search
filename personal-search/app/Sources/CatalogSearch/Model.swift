@@ -232,7 +232,7 @@ final class Model {
     private func readStatus() async {
         switch await engine.request("status") {
         case .status(let value): status = value
-        case .failed(let text): problem = text
+        case .failed(let text): if !keepProblem { problem = text }
         default: break
         }
     }
@@ -276,7 +276,7 @@ final class Model {
         } catch let failure as Failure {
             if label != nil || !(interrupted || keepProblem) { problem = failure.message }
         } catch {
-            problem = "The search tool did not start. Try again."
+            if label != nil || !keepProblem { problem = "The search tool did not start. Try again." }
         }
         running = nil
         checking = false

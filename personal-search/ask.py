@@ -126,11 +126,20 @@ def generate(prompt):
     return json.loads(result.stdout)
 
 
-def decide(question, hits, generate_answer):
+def decide(question, hits, generate_answer, *, retrieved=None):
     facts = evidence(question, hits)
     for fact in facts[1:]:
         if fact.value != facts[0].value:
             return CONFLICT, [facts[0], fact]
+    # A discarded passage may contain a competing claim. Do not let
+    # filtering it silently promote a different deadline to an answer.
+    if facts:
+        pattern = fact_pattern(question)
+        for row in retrieved if retrieved is not None else hits:
+            for line in row["text"].splitlines():
+                match = pattern.fullmatch(line.strip())
+                if match and match[1] != facts[0].value:
+                    return CONFLICT, []
     # Alias each stable passage ID once per request. Model input includes
     # distractors. No model-generated paths or locations are ever opened.
     candidates = [row for row in hits if not UNSAFE.search(row["text"])
@@ -164,10 +173,10 @@ def ask(directory, question, encoder, *, generate_answer=generate, view=False, *
             raise ValueError("Build a managed index before using Ask.")
         hits = search.rank(meta, worker, question, encoder, mode="hybrid",
                            limit=search.HYBRID_DEPTH, **filters)
-        hits = safe_passages(meta, hits)
+        candidates = safe_passages(meta, hits)
     if not valid(directory, meta, hits):
         return STALE, []
-    answer, facts = decide(question, hits, generate_answer)
+    answer, facts = decide(question, candidates, generate_answer, retrieved=hits)
     with snapshots.lock(directory, shared=True):
         if not valid(directory, meta, hits):
             return STALE, []

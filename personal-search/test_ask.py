@@ -85,6 +85,13 @@ class Ask(unittest.TestCase):
         self.assertEqual(ask.ask(index, QUESTION, self.encoder, generate_answer=self.fail),
                          (ask.UNKNOWN, []))
 
+    def test_filtered_conflict_cannot_select_a_winner(self):
+        self.extra.write_text("The operating systems assignment is due Friday.\n\n"
+                              "If you need help, contact us.")
+        ask.snapshots.refresh(self.index, search.collect, lambda: self.encoder)
+        self.assertEqual(self.query(self.fail), (ask.CONFLICT, []))
+        self.assertEqual(self.query(folder=self.folder)[0], QUOTE)
+
     def test_remove_during_generation(self):
         def revoke(prompt):
             search.update(self.index, search.DEFAULT_MODEL, "remove", self.folder)

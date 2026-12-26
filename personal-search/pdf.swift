@@ -23,6 +23,23 @@ func recognize(_ page: PDFPage) throws -> String {
 let args = CommandLine.arguments
 guard args.count >= 3 else { fail("Expected action and PDF path.") }
 let url = URL(fileURLWithPath: args[2])
+if args[1] == "citation" {
+    let data = FileHandle.standardInput.readDataToEndOfFile()
+    let lines = try JSONDecoder().decode([String].self, from: data)
+    guard lines.count >= 2 else { fail("Missing citation.") }
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    let alert = NSAlert()
+    alert.messageText = lines[0]
+    alert.informativeText = lines.dropFirst().joined(separator: "\n\n")
+    for i in 1..<lines.count {
+        alert.addButton(withTitle: lines.count == 2 ? "Open source" : "Open [\(i)]")
+    }
+    alert.addButton(withTitle: "Close").keyEquivalent = "\u{1b}"
+    app.activate(ignoringOtherApps: true)
+    print(alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue)
+    exit(0)
+}
 if args[1] == "section" {
     guard args.count == 4 else { fail("Expected section location.") }
     // Display only extracted text. Never activate links or embedded objects.

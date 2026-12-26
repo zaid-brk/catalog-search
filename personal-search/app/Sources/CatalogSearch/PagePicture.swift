@@ -64,7 +64,7 @@ struct PagePicture: View {
         context.restoreGState()
         context.concatenate(page.transform(for: .cropBox))
         context.setBlendMode(.multiply)
-        context.setFillColor(CGColor(srgbRed: 1, green: 0.87, blue: 0.25, alpha: 1))
+        context.setFillColor(CGColor(srgbRed: 1, green: 0.69, blue: 0, alpha: 0.55))
         for line in Reader.matches(words, on: page).flatMap({ $0.selectionsByLine() }) {
             context.fill(line.bounds(for: page).insetBy(dx: -1, dy: -0.5))
         }

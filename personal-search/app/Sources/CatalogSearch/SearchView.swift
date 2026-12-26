@@ -14,6 +14,7 @@ struct SearchView: View {
                     .font(Style.font(24))
                     .foregroundStyle(Style.ink)
                     .focused($focused)
+                    .accessibilityLabel("Describe a document or ask about one")
             }
             .padding(.horizontal, 24)
             .frame(height: 68)
@@ -62,7 +63,7 @@ struct SearchView: View {
         case .thinking:
             VStack(spacing: 10) {
                 ProgressView().controlSize(.small)
-                Text("Reading your documents").foregroundStyle(Style.quiet)
+                Text("Reading your documents").font(Style.font(13)).foregroundStyle(Style.quiet)
             }
         case .answer(let answer):
             AnswerPage(answer: answer, selection: model.selection, open: { model.open($0) })
@@ -357,7 +358,7 @@ struct Footer: View {
                     Image(systemName: "folder")
                     Text("Folders").foregroundStyle(Style.ink)
                     if let note {
-                        Text(note).foregroundStyle(Style.amber)
+                        Text(note).foregroundStyle(model.work ?? model.problem == nil ? Style.amber : Style.ink)
                             .lineLimit(1).truncationMode(.middle)
                     }
                 }

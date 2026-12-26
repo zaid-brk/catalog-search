@@ -38,6 +38,7 @@ final class Model {
     @ObservationIgnored private var pending = 0
     @ObservationIgnored private var removing = [String]()
     @ObservationIgnored private var interrupted = false
+    @ObservationIgnored private var keepProblem = false
 
     init(setup: Setup = .shared) {
         self.setup = setup
@@ -78,6 +79,9 @@ final class Model {
         // Loads the search model before the first query.
         if status == nil { Task { await readStatus() } }
     }
+
+    /// A Return still waiting for results must not open anything once the bar is gone.
+    func closed() { whenFound = nil }
 
     private func edited() {
         asked += 1
@@ -172,7 +176,7 @@ final class Model {
 
     func open(_ target: String? = nil) {
         // Return pressed right after typing means the new results, not the old ones.
-        if target == nil, searching, case .documents = page { return whenFound = { self.open() } }
+        if target == nil, searching, query != searched, case .documents = page { return whenFound = { self.open() } }
         guard let target = target ?? selection else { return }
         let words = words(target)
         Task {
@@ -187,7 +191,7 @@ final class Model {
     }
 
     func reveal() {
-        if searching, case .documents = page { return whenFound = { self.reveal() } }
+        if searching, query != searched, case .documents = page { return whenFound = { self.reveal() } }
         guard let target = selection else { return }
         Task {
             switch await engine.request("open", target) {
@@ -256,7 +260,8 @@ final class Model {
     private func execute(_ label: String?, _ arguments: [String]) async {
         if label == nil, interrupted { return }
         if label != nil { work = label }
-        problem = nil
+        // A background check must not wipe an error from something the user did.
+        if label != nil || !keepProblem { problem = nil }
         do {
             let lines = try await setup.run(arguments) { running = $0 }
             if arguments[0] != "remove" {
@@ -269,7 +274,10 @@ final class Model {
             problem = "The search tool did not start. Try again."
         }
         running = nil
-        if label != nil { work = nil }
+        if label != nil {
+            work = nil
+            keepProblem = problem != nil
+        }
         ready = setup.ready
         guard ready, label != nil || !interrupted else { return }
         await readStatus()
@@ -279,9 +287,9 @@ final class Model {
         }
     }
 
-    func update() async {
+    func update(_ label: String? = nil) async {
         guard ready else { return }
-        await tool(nil, ["update", setup.index.path])
+        await tool(label, ["update", setup.index.path])
     }
 
     func add(_ urls: [URL]) async {
@@ -299,17 +307,23 @@ final class Model {
         }
     }
 
-    func remove(_ source: Source) async {
-        // Nothing from the folder may stay on screen, including an answer.
+    /// Nothing from a removed folder may stay on screen, including an answer.
+    private func clear() {
         if case .thinking = page { engine.cancel() }
         asked += 1
         page = .documents
         found = []
         selection = nil
-        skipped.removeAll { $0.hasPrefix(source.path) }
+    }
+
+    func remove(_ source: Source) async {
+        clear()
+        skipped.removeAll { $0.hasPrefix(source.path + "/") || $0.hasPrefix(source.path + ": ") }
         removing.append(source.path)
         await tool("Removing \(URL(fileURLWithPath: source.path).lastPathComponent)", ["remove", setup.index.path, source.path])
         removing.removeAll { $0 == source.path }
+        // A question may have been asked before the folder was gone.
+        if case .documents = page {} else { clear() }
         stale = true
         find()
     }

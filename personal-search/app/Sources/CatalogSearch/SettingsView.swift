@@ -28,7 +28,7 @@ struct SettingsView: View {
                         Text("Checked \(checked.formatted(date: .omitted, time: .shortened))").foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if model.ready { Button("Check now") { Task { await model.update() } } }
+                    if model.ready { Button("Check now") { Task { await model.update("Checking") } } }
                     Button("Add folder", action: model.choose)
                 }
             }

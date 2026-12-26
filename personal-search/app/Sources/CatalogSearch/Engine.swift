@@ -103,7 +103,7 @@ final class Engine {
 
     /// Stops a question, whether it is being worked on or still waiting. The process stays ready.
     func cancel() {
-        guard let index = waiting.firstIndex(where: { $0.action == "ask" }) else { return }
+        guard let index = waiting.lastIndex(where: { $0.action == "ask" }) else { return }
         if index == 0, sent {
             process?.interrupt()
         } else {

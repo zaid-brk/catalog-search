@@ -27,6 +27,7 @@ for line in sys.stdin:
     request = json.loads(line)
     text = request["text"]
     try:
+        if request["do"] == "open": open(here + "/opened", "w").close()
         if text == "crash": sys.exit("Personal search: Broken index.")
         if text == "slow": time.sleep(20)
         if text == "brief": time.sleep(0.5)
@@ -159,6 +160,37 @@ struct EngineTests {
         #expect(model.work == nil)
         // The interrupted check runs again.
         try await until { model.skipped == ["/a.pdf: Damaged file"] }
+        model.quit()
+    }
+
+    /// An error from adding a folder survives the check that runs after it.
+    @Test(.timeLimit(.minutes(1))) func aFailedAddStaysVisible() async throws {
+        try FileManager.default.createDirectory(at: setup.index, withIntermediateDirectories: true)
+        try Data().write(to: setup.index.appending(path: "state.json"))
+        let model = Model(setup: setup)
+        await model.add([URL(fileURLWithPath: "/d")])
+        #expect(model.problem == "This overlaps a source that is already selected.")
+        await model.update()
+        #expect(model.problem == "This overlaps a source that is already selected.")
+        await model.update("Checking")
+        #expect(model.problem == nil)
+        model.quit()
+    }
+
+    /// Return waits for new results, and closing the bar drops it.
+    @Test(.timeLimit(.minutes(1))) func closingDropsAWaitingReturn() async throws {
+        try FileManager.default.createDirectory(at: setup.index, withIntermediateDirectories: true)
+        try Data().write(to: setup.index.appending(path: "state.json"))
+        let model = Model(setup: setup)
+        model.text = "brief"
+        model.open()
+        model.closed()
+        try await until { !model.found.isEmpty }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!exists("opened"))
+        model.text = "brief again"
+        model.open()
+        try await until { exists("opened") }
         model.quit()
     }
 

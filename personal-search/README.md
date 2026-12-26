@@ -129,7 +129,8 @@ The model helper has no tools and no network access, and nothing is saved betwee
 ```sh
 swiftc personal-search/fixture.swift -o build/personal-fixture
 cd personal-search
-../.venv-semantic/bin/python -m unittest test_search test_updates test_ask
+../.venv-semantic/bin/python -m unittest test_search test_serve test_updates test_ask
+swift test --package-path app
 ../.venv-semantic/bin/python evaluate.py --ask --show
 ```
 

@@ -5,6 +5,13 @@ import SwiftUI
 /// Floats over the current app and takes the keyboard without activating this one,
 /// so closing it returns to where the user was.
 final class SearchPanel: NSPanel {
+    var closed: () -> Void = {}
+
+    override func orderOut(_ sender: Any?) {
+        super.orderOut(sender)
+        closed()
+    }
+
     var handle: (NSEvent) -> Bool = { _ in false }
 
     override var canBecomeKey: Bool { true }
@@ -49,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationDidFinishLaunching(_: Notification) {
         model.close = { [weak self] in self?.panel.orderOut(nil) }
         model.showSettings = { [weak self] in self?.openSettings() }
+        panel.closed = { [weak self] in self?.model.closed() }
         model.showWindow = { [weak self] in self?.present($0) }
         NSApp.mainMenu = editMenu()
 

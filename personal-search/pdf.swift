@@ -86,10 +86,13 @@ case "extract":
                 return
             }
             let text = page.string ?? ""
+            let bounds = page.bounds(for: .cropBox)
+            let turned = page.rotation % 180 != 0
+            let shape = (bounds.width > bounds.height) != turned ? "wide" : "tall"
             if text.rangeOfCharacter(from: .alphanumerics) != nil {
-                pages.append(["text": text, "method": "text"])
+                pages.append(["text": text, "method": "text", "shape": shape])
             } else if let recognized = try? recognize(page) {
-                pages.append(["text": recognized, "method": "ocr"])
+                pages.append(["text": recognized, "method": "ocr", "shape": shape])
             } else {
                 pages.append(["text": "", "method": "OCR failed"])
             }

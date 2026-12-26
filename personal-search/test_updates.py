@@ -30,7 +30,7 @@ class Updates(unittest.TestCase):
         self.folder.mkdir()
         self.extra.mkdir()
         self.file = self.folder / "deadline.txt"
-        self.file.write_text("Opening notes\n\nDue Monday")
+        self.file.write_text("Due Monday")
         (self.extra / "backup.md").write_text("Permanent reference")
         with patch.object(search, "load_encoder", return_value=self.encoder):
             search.build(self.folder, self.index, self.model, [self.extra])
@@ -39,8 +39,8 @@ class Updates(unittest.TestCase):
         return store.refresh(self.index, search.collect, lambda: self.encoder)
 
     def hits(self, text):
-        with search.read_index(self.index) as (meta, worker):
-            return search.rank(meta, worker, text, None, "keyword")
+        with search.Session(self.index) as session:
+            return session.search(text, mode="keyword")[1]
 
     def cli(self, *args):
         return [sys.executable, search.__file__, args[0], self.index, *args[1:]]
@@ -50,7 +50,7 @@ class Updates(unittest.TestCase):
         note.write_text("Midterm location")
         self.assertEqual(self.refresh(), 1)
         old = self.hits("Monday")[0]
-        self.file.write_text("Opening notes\n\nDue Friday")
+        self.file.write_text("Due Friday")
         self.assertFalse(self.hits("Monday"))
         self.assertTrue(self.hits("Permanent"))
         with patch.object(self.encoder, "encode", wraps=self.encoder.encode) as encode:
@@ -63,8 +63,8 @@ class Updates(unittest.TestCase):
         self.file.rename(renamed)
         self.assertEqual(self.refresh(), 0)
         self.assertEqual(len(self.hits("Friday")), 1)
-        with search.read_index(self.index) as (meta, _):
-            self.assertIn(str(renamed), [d["path"] for d in meta["documents"].values()])
+        doc = store.load(self.index, store.state(self.index))["documents"][self.hits("Friday")[0]["document"]]
+        self.assertEqual((doc["path"], doc["name"]), (str(renamed), "reports/renamed.txt"))
         renamed.unlink()
         self.assertFalse(self.hits("Friday"))
         self.assertEqual(self.refresh(), 0)
@@ -74,17 +74,17 @@ class Updates(unittest.TestCase):
         control = store.state(self.index)
         old = store.load(self.index, control)
         removed_vector = store.reuse(self.index / control["version"], old)["Due Monday"].copy()
-        with search.read_index(self.index) as (meta, worker):
-            # Revoke after the reader has selected candidates but before its answer.
-            original = self.encoder.encode
+        with search.Session(self.index, encoder=self.encoder) as session:
+            # Revoke after the reader has loaded the snapshot but before its answer.
+            original = self.encoder.query
 
-            def revoke(batch):
+            def revoke(text):
                 search.update(self.index, self.model, "remove", self.folder)
-                return original(batch)
+                return original(text)
 
-            with patch.object(self.encoder, "encode", side_effect=revoke):
-                hits = search.rank(meta, worker, "Monday", self.encoder, "hybrid")
-                self.assertTrue(all(row["text"] == "Permanent reference" for row in hits))
+            with patch.object(self.encoder, "query", side_effect=revoke):
+                hits = session.search("Monday")[1]
+                self.assertTrue(hits and all(row["text"] == "Permanent reference" for row in hits))
         self.assertFalse(self.hits("Monday"))
         self.assertTrue(self.file.is_file())
         self.assertTrue(self.hits("Permanent"))
@@ -191,7 +191,7 @@ search.update(Path(sys.argv[1]), search.DEFAULT_MODEL, 'retry')
 
     def test_concurrent_reads(self):
         added = self.folder / "large.txt"
-        added.write_text("\n\n".join(f"Project {n} engineering log on indexing" for n in range(256)))
+        added.write_text("\n\n".join(f"Project {n} engineering log on indexing. " * 12 for n in range(256)))
         start = time.perf_counter()
         process = subprocess.Popen(self.cli("retry"))
         times = []

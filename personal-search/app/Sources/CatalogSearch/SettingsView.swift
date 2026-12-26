@@ -33,6 +33,16 @@ struct SettingsView: View {
                 }
             }
             .disabled(model.work != nil)
+            if !model.copies.isEmpty {
+                Section("Copies") {
+                    HStack {
+                        Text(model.copies.count == 1 ? "1 document is saved more than once"
+                             : "\(model.copies.count) documents are saved more than once")
+                        Spacer()
+                        Button("Review copies") { model.reviewCopies() }
+                    }
+                }
+            }
             if !model.skipped.isEmpty {
                 Section("Skipped files") {
                     ForEach(model.skipped.prefix(100), id: \.self) { line in
@@ -52,5 +62,6 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .fontWeight(.medium)
         .frame(minWidth: 520, minHeight: 360)
+        .task(id: model.checked) { await model.findCopies() }
     }
 }

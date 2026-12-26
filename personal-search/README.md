@@ -56,7 +56,9 @@ Choose the folders to search. Then press Shift + Command + Space in any app and 
 | Up and Down | Move through the results |
 | Escape | Go back, cancel an answer or close |
 
-The app checks for changed files every five minutes and when you open it. Add or remove folders, see skipped files and change the shortcut from the folder button. Your files are only read. The search process has no network access.
+The app checks for changed files every five minutes and when you open it. Add or remove folders, see skipped files and change the shortcut from the folder button. The search process has no network access.
+
+When the same file is saved in more than one place, **Review copies** lists every exact copy. Select the ones you do not need and confirm to move them to the Trash. The app reads them again first, always keeps one copy, and never changes your files any other way.
 
 The index is in `~/Library/Application Support/Catalog Search`. macOS may ask once for access to the folders you chose, and to the folder that holds this clone.
 

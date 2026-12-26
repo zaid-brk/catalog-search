@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var item: NSStatusItem?
     private var hotkey: Hotkey?
     private var settings: NSWindow?
+    private var copies: NSWindow?
     private var windows = Set<NSWindow>()
     private var timer: Timer?
 
@@ -58,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.showSettings = { [weak self] in self?.openSettings() }
         panel.closed = { [weak self] in self?.model.closed() }
         model.showWindow = { [weak self] in self?.present($0) }
+        model.showCopies = { [weak self] in self?.openCopies() }
         NSApp.mainMenu = editMenu()
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -139,9 +141,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let settings { present(settings) }
     }
 
+    private func openCopies() {
+        // A new window each time, so an old selection never comes back.
+        copies?.close()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 480),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.title = "Copies"
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: CopiesView(model: model))
+        window.center()
+        copies = window
+        panel.orderOut(nil)
+        present(window)
+    }
+
     /// The app has a Dock icon only while one of its windows is open, so windows are easy to find again.
     private func present(_ window: NSWindow) {
         windows.insert(window)
+        window.tabbingMode = .disallowed
+        // Without this macOS may open it on another Space, where nobody sees it.
+        window.collectionBehavior.insert(.moveToActiveSpace)
         window.delegate = self
         NSApp.setActivationPolicy(.regular)
         window.makeKeyAndOrderFront(nil)

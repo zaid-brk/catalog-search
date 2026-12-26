@@ -83,6 +83,19 @@ struct Status: Decodable {
 
 func counted(_ documents: Int) -> String { documents == 1 ? "1 document" : "\(documents) documents" }
 
+/// Files with exactly the same bytes.
+struct Copies: Decodable, Identifiable {
+    struct File: Decodable, Identifiable {
+        let path, name, folder: String
+        let modified: Double
+        let project: Bool
+        var id: String { path }
+    }
+    let id, name: String
+    let size: Int64
+    let files: [File]
+}
+
 struct Opening: Decodable {
     let path: String
     let page: String?
@@ -90,9 +103,12 @@ struct Opening: Decodable {
 
 enum Reply {
     case documents(Documents), answer(Answer), passages(Passages), status(Status), open(Opening)
+    case copies([Copies]), removable([String])
     case cancelled
     case failed(String)
 
+    private struct Groups: Decodable { let groups: [Copies] }
+    private struct Paths: Decodable { let paths: [String] }
     private struct Head: Decodable { let id: Int?; let kind: String; let message: String? }
 
     static func read(_ line: Data) -> (id: Int?, reply: Reply) {
@@ -105,6 +121,8 @@ enum Reply {
             case "passages": .passages(try decoder.decode(Passages.self, from: line))
             case "status": .status(try decoder.decode(Status.self, from: line))
             case "open": .open(try decoder.decode(Opening.self, from: line))
+            case "copies": .copies(try decoder.decode(Groups.self, from: line).groups)
+            case "removable": .removable(try decoder.decode(Paths.self, from: line).paths)
             case "cancelled": .cancelled
             default: .failed(head.message ?? "Search failed. Try again.")
             }

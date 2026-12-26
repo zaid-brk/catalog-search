@@ -23,12 +23,19 @@ final class Model {
     private(set) var skipped = [String]()
     private(set) var checked: Date?
 
+    private(set) var copies = [Copies]()
+    private(set) var moving = false
+    /// What happened the last time files were moved.
+    private(set) var moved: String?
+
     /// Changes each time the panel opens, so the field takes focus.
     private(set) var openings = 0
 
     @ObservationIgnored var close: () -> Void = {}
     @ObservationIgnored var showSettings: () -> Void = {}
     @ObservationIgnored var showWindow: (NSWindow) -> Void = { _ in }
+    @ObservationIgnored var showCopies: () -> Void = {}
+    @ObservationIgnored var trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
     @ObservationIgnored let setup: Setup
     @ObservationIgnored private let engine: Engine
     @ObservationIgnored private var searching = false
@@ -227,6 +234,44 @@ final class Model {
         return places.first { $0.id == target }?.words ?? []
     }
 
+    // MARK: Copies
+
+    /// Finds exact copies. With a path, the group holding that file comes first.
+    func findCopies(first path: String? = nil) async {
+        guard case .copies(let found) = await engine.request("copies") else { return }
+        copies = found.filter { $0.files.contains { $0.path == path } } + found.filter { !$0.files.contains { $0.path == path } }
+    }
+
+    func reviewCopies(first path: String? = nil) {
+        moved = nil
+        showCopies()
+        Task { await findCopies(first: path) }
+    }
+
+    /// Nothing moves unless every file still matches and a copy of each one stays.
+    func moveToTrash(_ paths: [String]) async {
+        guard !moving, let list = try? JSONEncoder().encode(paths) else { return }
+        moving = true
+        defer { moving = false }
+        switch await engine.request("removable", String(decoding: list, as: UTF8.self)) {
+        case .removable(let checked) where Set(checked) == Set(paths):
+            var count = 0
+            do {
+                for path in checked {
+                    try trash(URL(fileURLWithPath: path))
+                    count += 1
+                }
+                moved = "Moved \(counted(count)) to the Trash."
+            } catch {
+                moved = "Moved \(counted(count)) to the Trash, then stopped. \(error.localizedDescription)"
+            }
+            await update()
+        case .failed(let text): moved = text
+        default: moved = "The files could not be checked. Nothing was moved."
+        }
+        await findCopies()
+    }
+
     // MARK: The index
 
     private func readStatus() async {
@@ -361,7 +406,7 @@ final class Model {
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = true
         panel.prompt = "Search these"
-        panel.message = "Choose folders or files to search. They are only read."
+        panel.message = "Choose folders or files to search. Nothing in them changes unless you ask."
         showSettings()
         guard panel.runModal() == .OK else { return }
         // With nothing selected, the dialog returns the folder it is showing.

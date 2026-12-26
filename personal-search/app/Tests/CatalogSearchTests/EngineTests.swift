@@ -33,6 +33,8 @@ for line in sys.stdin:
         if text == "brief": time.sleep(0.5)
         reply = dict(kind="documents", corrected={}, close=True, documents=[dict(
             place, name=text, type="pdf", why="text has lab", modified=1.5, more=[place], copies=[])])
+        if request["do"] == "removable":
+            reply = dict(kind="error", message="A file changed.") if "changed" in text else dict(kind="removable", paths=json.loads(text))
         if request["do"] == "ask":
             reply = dict(kind="answer", lines=[dict(text="Yes", source=0)], sources=[place], conflicts=[])
     except KeyboardInterrupt:
@@ -191,6 +193,27 @@ struct EngineTests {
         model.text = "brief again"
         model.open()
         try await until { exists("opened") }
+        model.quit()
+    }
+
+    /// Files move only after the check, and a failure part way through is reported.
+    @Test(.timeLimit(.minutes(1))) func movesOnlyCheckedCopies() async throws {
+        let model = Model(setup: setup)
+        var trashed = [String]()
+        model.trash = { url in
+            if url.lastPathComponent == "locked" { throw CocoaError(.fileWriteNoPermission) }
+            trashed.append(url.path)
+        }
+        await model.moveToTrash(["/d/a", "/d/changed"])
+        #expect(trashed.isEmpty)
+        #expect(model.moved == "A file changed.")
+        await model.moveToTrash(["/d/a", "/d/b"])
+        #expect(trashed == ["/d/a", "/d/b"])
+        #expect(model.moved == "Moved 2 documents to the Trash.")
+        await model.moveToTrash(["/d/c", "/d/locked", "/d/z"])
+        #expect(trashed == ["/d/a", "/d/b", "/d/c"])
+        #expect(model.moved?.hasPrefix("Moved 1 document to the Trash, then stopped.") == true)
+        #expect(!model.moving)
         model.quit()
     }
 

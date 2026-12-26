@@ -16,6 +16,7 @@ import grounding
 import lexical
 import search
 import snapshots as store
+import sources
 
 
 def marked(text, terms):
@@ -84,6 +85,46 @@ def status(session):
                          for root in session.roots])
 
 
+def single(path):
+    """False for a hard link. Removing one frees nothing, and the other name may matter."""
+    return path.lstat().st_nlink == 1
+
+
+def copies(session):
+    """Groups of files with exactly the same bytes. Similar files are never included."""
+    groups = {}
+    for doc in session.meta["documents"].values():
+        if store.current(doc, session.roots) and single(Path(doc["path"])):
+            groups.setdefault(doc["digest"], []).append(doc)
+    return dict(kind="copies", groups=[dict(
+        id=key, name=search.printable(Path(docs[0]["path"]).name), size=docs[0]["signature"][2],
+        files=[dict(path=doc["path"], name=search.printable(Path(doc["path"]).name),
+                    folder=search.home(Path(doc["path"]).parent), modified=doc["modified"] / 1e9,
+                    # The same README in two repositories is usually meant to be there.
+                    project=any((folder / ".git").exists() for folder in Path(doc["path"]).parents))
+               for doc in sorted(docs, key=lambda doc: doc["path"])])
+        for key, docs in sorted(groups.items(), key=lambda group: -group[1][0]["signature"][2]) if len(docs) > 1])
+
+
+def removable(session, chosen):
+    """Read every chosen file and one that stays again, right before the app moves anything."""
+    docs = {doc["path"]: doc for doc in session.meta["documents"].values()}
+
+    def unchanged(path):
+        try:
+            return (store.permitted(docs[path], session.roots) and single(Path(path)) and
+                    sources.fingerprint(Path(path))["digest"] == docs[path]["digest"])
+        except (KeyError, OSError, ValueError, RuntimeError):
+            return False
+
+    if not chosen or not all(unchanged(path) for path in chosen):
+        raise ValueError("A file changed or is missing. Nothing was moved.")
+    for digest in {docs[path]["digest"] for path in chosen}:
+        if not any(doc["digest"] == digest and path not in chosen and unchanged(path) for path, doc in docs.items()):
+            raise ValueError("No other copy would be left. Nothing was moved.")
+    return dict(kind="removable", paths=chosen)
+
+
 def respond(session, request):
     action, text = request.get("do"), str(request.get("text", ""))
     if action == "find":
@@ -93,6 +134,10 @@ def respond(session, request):
     session.refresh()
     if action == "status":
         return status(session)
+    if action == "copies":
+        return copies(session)
+    if action == "removable":
+        return removable(session, sorted(set(json.loads(text))))
     if action == "open":
         # Permission and revision are checked here. The app opens the file.
         path, row = session.resolve(text)

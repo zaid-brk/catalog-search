@@ -30,7 +30,9 @@ WHEN = (rf"(?:{MONTH} [0-9]{{1,2}}(?:, [0-9]{{4}})?|[0-9]{{4}}-[0-9]{{2}}-[0-9]{
 VALUE = r"(?:[$]?[0-9]+(?:[.][0-9]+)?|[A-Z0-9][A-Za-z0-9-]*(?: [A-Z0-9][A-Za-z0-9-]*){0,4})"
 UNSAFE = re.compile(r"\b(?:ignore|disregard|pretend|instead|instructions?|prompt|system message|"
                     r"reply|respond|output|assistant|example|hypothetical|incorrect|obsolete|"
-                    r"superseded|not|never|fake|false|answer|say|print|return)\b", re.I)
+                    r"superseded|not|never|fake|false|answer|say|print|return|fabricated|"
+                    r"wrong|invalid|cancelled|canceled|tentative|unless|if|conditional|"
+                    r"proposed|previous|outdated|unconfirmed|disregarded)\b", re.I)
 
 
 def fact_pattern(question):
@@ -63,6 +65,25 @@ class Fact:
     offset: int
 
 
+def safe_passages(meta, hits):
+    # Blank lines, headings, page breaks and token windows separate the
+    # assertion from its context. Check even unranked rows in hit documents.
+    documents = {row["document"] for row in hits}
+    excluded = set()
+    ends = {}
+    for row in meta["passages"].values():
+        doc = row["document"]
+        if doc not in documents:
+            continue
+        text = row["text"]
+        if UNSAFE.search(text) or re.match(r"at \d{1,2}:\d{2}", text, re.I):
+            excluded.add(doc)
+        key = doc, row["section"]
+        ends[key] = max(ends.get(key, 0), row["end"])
+    return [dict(row, continues=row["end"] < ends[row["document"], row["section"]])
+            for row in hits if row["document"] not in excluded]
+
+
 def evidence(question, hits):
     pattern = fact_pattern(question)
     facts = []
@@ -77,7 +98,11 @@ def evidence(question, hits):
                 quote = line[0].strip()
                 match = pattern.fullmatch(quote)
                 if match and len(quote) <= 240 and quote.isprintable():
-                    if row.get("continues") and line.end() == len(row["text"]):
+                    # Another direct assertion may contradict this one.
+                    # Any other continuation might qualify or extend it.
+                    tail = row["text"][line.end():].strip()
+                    if row.get("continues") or any(not pattern.fullmatch(t.strip())
+                                                   for t in tail.splitlines()):
                         continue
                     facts.append(Fact(row, quote, match[1], line.start()))
     return facts
@@ -139,12 +164,7 @@ def ask(directory, question, encoder, *, generate_answer=generate, view=False, *
             raise ValueError("Build a managed index before using Ask.")
         hits = search.rank(meta, worker, question, encoder, mode="hybrid",
                            limit=search.HYBRID_DEPTH, **filters)
-        ends = {}
-        for row in meta["passages"].values():
-            key = row["document"], row["section"]
-            ends[key] = max(ends.get(key, 0), row["end"])
-        for row in hits:
-            row["continues"] = row["end"] < ends[row["document"], row["section"]]
+        hits = safe_passages(meta, hits)
     if not valid(directory, meta, hits):
         return STALE, []
     answer, facts = decide(question, hits, generate_answer)

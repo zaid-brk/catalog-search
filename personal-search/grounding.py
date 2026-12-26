@@ -31,6 +31,7 @@ MONTH = "|".join(f"{m}|{m[:3]}|{m[:4]}" for m in MONTHS)
 DATE = re.compile(rf"\b({MONTH})\b\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?![:\d])"
                   rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({MONTH})\b", re.I)
 SLASHED = re.compile(r"(?<![\w/.])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])(?![\w/])")
+ADDRESS = re.compile(r"\b\d+(?:\.\d+){2,}(?::[\d.]+)*")
 CLOCK = re.compile(r"\b(\d{1,2})(?::(\d\d))?\s*([ap]\.?m\b\.?)|\b(?<![\d.:])(\d{1,2}):(\d\d)\b(?!:)", re.I)
 UNITS = {"%": "percent", "pt": "point", "pts": "point", "sec": "second", "secs": "second", "min": "minute",
          "mins": "minute", "hr": "hour", "hrs": "hour"}
@@ -62,6 +63,8 @@ def values(text):
 
     def date(match):
         month, day = (match[1], match[2]) if match[1] else (match[4], match[3])
+        if month in ("may", "march", "mar"):
+            return match[0]
         found.add(f"{[m[:3] for m in MONTHS].index(month[:3].lower()) + 1}/{int(day)}")
         return " "
 
@@ -70,7 +73,8 @@ def values(text):
         found.add(hour + (":" + minutes if minutes and minutes != "00" else "") + (match[3] or "").lower().replace(".", ""))
         return " "
 
-    text = DATE.sub(date, text)
+    found.update(ADDRESS.findall(text))
+    text = DATE.sub(date, ADDRESS.sub(" ", text))
     found.update(f"{int(a)}/{int(b)}" for a, b in SLASHED.findall(text))
     text = CLOCK.sub(clock, SLASHED.sub(" ", text))
     for money, number, unit in MEASURE.findall(text):
@@ -104,6 +108,13 @@ def names(text):
 def terms(text):
     text = re.sub(r"\$(?=\d)", "dollar ", plain(text))
     return {t for t in lexical.tokens(text) if t not in lexical.STOP and (len(t) > 1 or t.isdigit())}
+
+
+def absent(words, have):
+    """Words with no relative in the text. Incarcerated matches incarceration, and history matches HIST."""
+    return {word for word in words if word not in have and not any(
+        len(word) > 5 and other.startswith(word[:6]) or
+        len(other) > 3 and other.isalpha() and word.startswith(other) for other in have)}
 
 
 def negated(text):
@@ -164,11 +175,17 @@ def support(claim, question, passages):
     # Repeating the question is only an answer when it asked yes or no.
     if not need or need <= asked and not YES_NO.search(question):
         return None
+    if not exact and all(len(term) < 3 for term in need):
+        return None
     best = None
     for passage in passages:
         around = terms(passage["context"] + " " + passage["name"])
         # A number from the question, such as a course number, may come from the file or folder name.
         known = values(passage["context"]) | values(question) & values(passage["name"])
+        # Words borrowed from the question need a basis in the source too.
+        borrowed = need & asked
+        if borrowed and 2 * len(absent(borrowed, around | terms(passage["text"]))) > len(borrowed):
+            continue
         # "20 seconds" alone could come from anywhere, so its passage must fit the question.
         if len(need) < 4 and not need & asked and 2 * len(asked & (terms(passage["text"]) | around)) < len(asked):
             continue
@@ -231,8 +248,9 @@ def rounded(found, other):
 def disagree(quote, text, question):
     ours, theirs = values(quote), values(text)
     ours, theirs = rounded(ours, theirs), rounded(theirs, ours)
-    return not (stated(ours, theirs) or stated(theirs, ours)) and labels(quote) == labels(text) and (
-        stated(values(question) & ours, theirs))
+    # "How long with 256 bytes?" picks a row, but "Is it worth 20 points?" asks about the value.
+    same = YES_NO.search(question) or stated(values(question) & ours, theirs)
+    return bool(not (stated(ours, theirs) or stated(theirs, ours)) and labels(quote) == labels(text) and same)
 
 
 def conflicts(question, quotes, passages, encode, limit=0.86):

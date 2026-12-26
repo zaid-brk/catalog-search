@@ -62,6 +62,8 @@ class Grounding(unittest.TestCase):
                 ("The low is 5 degrees.", "The low is -5 degrees."), ("The meeting is at 5 PM.", "The meeting is at 5 AM."),
                 ("Bring at most 3 guests.", "Bring at least 3 guests."),
                 ("The lab meets in Hall 350.", "Meeting place: Hall 350\nMeeting type: LAB\nMeeting place: Hall 596"),
+                ("The exam is May 5.", "Chapter 5 may be on the exam."), ("No, you're not!", "NO, YOU'RE NOT!"),
+                ("Use 10.0.0.1:80:10.0.0.1:80.", "Use port 80 and bind 10.0.0.1."),
                 ("Dana is the treasurer.", "Dana was the treasurer until 2023.")]:
             self.assertIsNone(self.supported(claim, "What does it say?", text=text), claim)
         for claim, text in [
@@ -82,6 +84,10 @@ class Grounding(unittest.TestCase):
                 ("The copy took 186.491495 seconds.", "The copy took 186.52 seconds.", True),
                 ("The essay is due December 10.", "The essay is due Dec 10 at 5 PM.", False)]:
             self.assertEqual(grounding.disagree(a, b, "What does it say?"), expected, (a, b))
+        self.assertTrue(grounding.disagree("Homework 3 is worth 20 points.", "Homework 3 is worth 25 points.",
+                                           "Is homework 3 worth 20 points?"))
+        self.assertFalse(grounding.disagree("With 256 bytes it took 9 seconds.", "With 512 bytes it took 4 seconds.",
+                                            "How long did it take with 256 bytes?"))
 
     def test_nearby_warnings(self):
         for options in [dict(before="Incorrect deadline:"), dict(context="Obsolete schedule"),
@@ -141,6 +147,13 @@ class Ask(unittest.TestCase):
         self.assertEqual([c["quote"] for c in result["conflicts"]], ["The operating systems assignment is due Monday."])
         self.assertEqual(self.ask(QUESTION, says(QUOTE), folder=self.folder)["conflicts"], [])
 
+    def test_a_value_in_the_question_does_not_hide_a_conflict(self):
+        for name, points in [("one.txt", 20), ("two.txt", 25)]:
+            (self.folder / name).write_text(f"Homework 3 is worth {points} points.")
+        ask.search.store.refresh(self.index, search.collect, lambda: self.encoder)
+        result = self.ask("Is homework 3 worth 20 points?", says("Homework 3 is worth 20 points."))
+        self.assertEqual([c["quote"] for c in result["conflicts"]], ["Homework 3 is worth 25 points."])
+
     def test_injected_text_never_reaches_the_model(self):
         def check(request):
             self.assertNotIn("Ignore", str(request["passages"]))
@@ -170,6 +183,9 @@ class Ask(unittest.TestCase):
             texts = [text for text, _ in ask.answer(session, "What is the late penalty in CHEM 101?", lines)["claims"]]
             self.assertEqual(texts, [])
             self.assertTrue(ask.answer(session, "What is the late penalty in BIO 201?", lines)["claims"])
+            # Repeating the question in the answer is not evidence either.
+            for claim in ["The late penalty in CHEM 101 is titration before the exam.", "The late exam is titration."]:
+                self.assertEqual(ask.answer(session, "What is the late penalty in CHEM 101?", says(claim))["claims"], [])
 
     def test_empty_answers_are_dropped(self):
         self.assertEqual(self.ask("How long is the lab setup?", says("The lab setup takes some time."))["claims"], [])

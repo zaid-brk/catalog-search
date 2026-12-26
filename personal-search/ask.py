@@ -281,17 +281,19 @@ def answer(session, question, generate_answer=None, **filters):
             2 * len(missing(wanted, sources)) > len(wanted)):
         claims = []
     # Lines about the right course still have to touch what was asked about it.
-    quoted = grounding.terms(" ".join([text for text, _ in claims] + [
-        c["quote"] + " " + item["context"] for c, item in zip(cited, used)]))
+    quoted = grounding.terms(" ".join(
+        " ".join([c["quote"], item["context"], Path(item["name"]).stem]) for c, item in zip(cited, used)))
     # "Histogram" also starts like HIST-200. If the text uses the word, it is the topic.
     course = {word for word in places(question, session) if word not in quoted or word in folder_terms(session)}
-    topic = wanted - (asked - quoted) - course
-    if course and topic and missing(topic, quoted) == topic:
+    topic = wanted - (asked - quoted) - course - {"many", "much", "long"}
+    if course and 2 * len(grounding.absent(topic, quoted)) >= max(1, len(topic)):
         claims = []
     disputes = []
     if claims:
+        # Compare sources about the same thing, including ones that give another value.
+        about = grounding.names(question) | places(question, session)
         found = grounding.conflicts(question, [(item, c["quote"]) for item, c in zip(used, cited)],
-                                    [item for item in passages if not missing(asked, around[id(item)])],
+                                    [item for item in passages if not missing(about, around[id(item)])],
                                     session.get_encoder().encode)
         for proof in found:
             citation = locate(*proof)

@@ -1,5 +1,6 @@
 """The interface the Mac app uses, on synthetic files and a real process."""
 import json
+import os
 from pathlib import Path
 import signal
 import subprocess
@@ -124,6 +125,46 @@ class Serve(unittest.TestCase):
         self.assertEqual([s["name"] for s in reply["sources"] + reply["conflicts"]], ["zebra.txt", "old.txt"])
         self.assertIn(["June 3", True], reply["sources"][0]["text"])
         self.assertEqual((declined["kind"], bool(declined["passages"])), ("passages", True))
+
+    def test_copies(self):
+        names = ["a/essay.txt", "b/essay.txt", "c/essay old.txt"]
+        for name in names + ["d/essay.txt", "linked.txt"]:
+            (self.folder / name).parent.mkdir(exist_ok=True)
+            (self.folder / name).write_text("The orchard essay compares apple growers in two valleys.")
+        (self.folder / "d/essay.txt").write_text("The orchard essay compares pear growers in two valleys.")
+        os.link(self.folder / "linked.txt", self.folder / "linked too.txt")
+        (self.folder / "link.txt").symlink_to(self.folder / "a/essay.txt")
+        (self.root / "outside.txt").write_bytes((self.folder / "a/essay.txt").read_bytes())
+        (self.folder / "b/.git").mkdir()
+        self.run_tool("update", self.index)
+        paths = [str(self.folder / name) for name in names]
+
+        [group] = self.request("copies")["groups"]
+        self.assertEqual([item["path"] for item in group["files"]], paths)
+        self.assertEqual([item["project"] for item in group["files"]], [False, True, False])
+        [found] = [item for item in self.request("find", "orchard apple growers")["documents"] if item["path"] in paths]
+        self.assertLessEqual(set(paths), {found["path"], *(copy["path"] for copy in found["copies"] if copy["exact"])})
+        self.assertNotIn(str(self.folder / "d/essay.txt"), [copy["path"] for copy in found["copies"] if copy["exact"]])
+
+        check = lambda *chosen: self.request("removable", json.dumps(chosen))["kind"]
+        self.assertEqual(check(*paths[1:]), "removable")
+        self.assertEqual(check(*paths), "error")
+        for path in [self.root / "outside.txt", self.folder / "link.txt", self.folder / "linked.txt", self.folder / "zebra.txt"]:
+            self.assertEqual(check(str(path)), "error", path)
+        self.assertEqual(check(), "error")
+        # The copy that would stay changes, then one that would go.
+        for name in names[:2]:
+            file, old = self.folder / name, (self.folder / name).read_text()
+            file.write_text(old + " Edited.")
+            self.assertEqual(check(*(paths[1:] if name == names[1] else [paths[1], paths[2]])), "error")
+            file.write_text(old)
+        self.assertEqual(check(paths[1]), "removable")
+        for path in paths[1:]:
+            Path(path).unlink()
+        self.run_tool("update", self.index)
+        self.assertEqual(self.request("copies")["groups"], [])
+        kept = self.request("find", "orchard apple growers")["documents"][0]
+        self.assertEqual((kept["path"], self.request("open", kept["target"])["path"]), (paths[0], paths[0]))
 
     def test_marked(self):
         self.assertEqual(serve.marked("Two labs, one lab report.", {"lab", "report"}),

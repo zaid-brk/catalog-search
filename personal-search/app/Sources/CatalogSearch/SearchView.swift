@@ -58,7 +58,7 @@ struct SearchView: View {
         switch model.page {
         case .documents:
             if let document = model.document {
-                DocumentPage(document: document, open: { model.open($0) }).id(document.id)
+                DocumentPage(document: document, open: { model.open($0) }, review: { model.reviewCopies(first: $0) }).id(document.id)
             }
         case .thinking:
             VStack(spacing: 10) {
@@ -197,6 +197,7 @@ struct Sheet<Content: View>: View {
 struct DocumentPage: View {
     let document: Document
     let open: (String) -> Void
+    let review: (String) -> Void
     @State private var count: Int?
 
     private var place: Place { document.best }
@@ -222,6 +223,10 @@ struct DocumentPage: View {
                         fact("Modified", Date(timeIntervalSince1970: document.modified).formatted(date: .long, time: .omitted))
                         fact("Matched", matched)
                         ForEach(document.copies) { fact($0.exact ? "Same file" : "Similar", "\($0.folder)/\($0.name)") }
+                    }
+                    if document.copies.contains(where: \.exact) {
+                        Button("Review copies") { review(place.path) }
+                            .buttonStyle(Pill()).font(Style.font(12.5)).foregroundStyle(Style.ink)
                     }
                 }
             }

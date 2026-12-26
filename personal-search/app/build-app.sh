@@ -35,7 +35,7 @@ set_key LSUIElement bool true
 set_key CatalogRepository string "$repository"
 set_key CatalogPython string "$python"
 for folder in Desktop Documents Downloads; do
-    set_key "NS${folder}FolderUsageDescription" string "Search the folders you choose. Files are only read."
+    set_key "NS${folder}FolderUsageDescription" string "Search the folders you choose. Nothing in them changes unless you ask."
 done
 # A changing ad hoc signature would make macOS ask for folder access after every build.
 identity="${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/"Apple Development: / {print $2; exit}')}"

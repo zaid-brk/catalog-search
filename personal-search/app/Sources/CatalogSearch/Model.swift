@@ -23,12 +23,22 @@ final class Model {
     private(set) var skipped = [String]()
     private(set) var checked: Date?
 
+    /// Nil until the first look.
+    private(set) var copies: [Copies]?
+    /// Paths ticked in the Copies window.
+    private(set) var chosen = Set<String>()
+    private(set) var moving = false
+    /// What happened the last time files were moved.
+    private(set) var moved: String?
+
     /// Changes each time the panel opens, so the field takes focus.
     private(set) var openings = 0
 
     @ObservationIgnored var close: () -> Void = {}
     @ObservationIgnored var showSettings: () -> Void = {}
     @ObservationIgnored var showWindow: (NSWindow) -> Void = { _ in }
+    @ObservationIgnored var showCopies: () -> Void = {}
+    @ObservationIgnored var trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
     @ObservationIgnored let setup: Setup
     @ObservationIgnored private let engine: Engine
     @ObservationIgnored private var searching = false
@@ -227,6 +237,62 @@ final class Model {
         return places.first { $0.id == target }?.words ?? []
     }
 
+    // MARK: Copies
+
+    /// Finds exact copies. With a path, the group holding that file comes first.
+    func findCopies(first path: String? = nil) async {
+        guard case .copies(let found) = await engine.request("copies") else { return }
+        copies = found.filter { $0.files.contains { $0.path == path } } + found.filter { !$0.files.contains { $0.path == path } }
+        // Keep ticks that still make sense. A group with every copy ticked starts over.
+        chosen = found.reduce(into: []) { kept, group in
+            let paths = Set(group.files.map(\.path)), ticked = chosen.intersection(paths)
+            if ticked != paths { kept.formUnion(ticked) }
+        }
+    }
+
+    /// The one copy left unticked in its group, which cannot be ticked.
+    func stays(_ file: Copies.File, in group: Copies) -> Bool {
+        !chosen.contains(file.path) && group.files.allSatisfy { $0.path == file.path || chosen.contains($0.path) }
+    }
+
+    func choose(_ file: Copies.File, in group: Copies, _ on: Bool) {
+        moved = nil
+        if !on { chosen.remove(file.path) } else if !stays(file, in: group) { chosen.insert(file.path) }
+    }
+
+    func reviewCopies(first path: String? = nil) {
+        moved = nil
+        chosen = []
+        showCopies()
+        Task { await findCopies(first: path) }
+    }
+
+    /// Nothing moves unless every file still matches and a copy of each one stays.
+    func moveToTrash(_ paths: [String]) async {
+        guard !moving, let list = try? JSONEncoder().encode(paths) else { return }
+        moving = true
+        switch await engine.request("removable", String(decoding: list, as: UTF8.self)) {
+        case .removable(let checked) where Set(checked) == Set(paths):
+            var count = 0
+            do {
+                for path in checked {
+                    try trash(URL(fileURLWithPath: path))
+                    count += 1
+                }
+                moved = "Moved \(counted(count)) to the Trash."
+            } catch {
+                moved = "Moved \(counted(count)) to the Trash, then stopped. \(error.localizedDescription)"
+            }
+        case .failed(let text): moved = text
+        default: moved = "The files could not be checked. Nothing was moved."
+        }
+        // Start over after every attempt, so the result is what the window shows.
+        chosen = []
+        await findCopies()
+        moving = false
+        await update()
+    }
+
     // MARK: The index
 
     private func readStatus() async {
@@ -361,7 +427,7 @@ final class Model {
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = true
         panel.prompt = "Search these"
-        panel.message = "Choose folders or files to search. They are only read."
+        panel.message = "Choose folders or files to search. Nothing in them changes unless you ask."
         showSettings()
         guard panel.runModal() == .OK else { return }
         // With nothing selected, the dialog returns the folder it is showing.

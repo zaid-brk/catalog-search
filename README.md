@@ -1,8 +1,8 @@
 # Catalog Search
 
-A product search engine built in C++ which I'm using to explore how vector search works, especially when queries also have filters.
+A product search engine built in C++ which I'm using to explore how vector search works, especially when queries also have filters. The same engine also runs [Personal Search](#personal-search), a Mac app that finds your own documents offline.
 
-**Try it:** https://catalog-search-web.onrender.com
+**Try the product search:** https://catalog-search-web.onrender.com
 
 The engine supports exact search and an IVF index that groups similar products together. You can search for a brand to filter by, change how many groups get searched, and compare the results and timings. There's also a simple planner that chooses between checking every eligible product and using the index.
 
@@ -23,7 +23,24 @@ The same query with IVF and eight clusters selected.
 
 </details>
 
+## Personal Search
+
+Press Shift + Command + Space in any Mac app and describe a file you half remember. It searches PDFs, slides, Word documents, notes and saved web pages in the folders you choose, then opens the PDF on the matching page.
+
+![Personal Search finding the right lecture slide from a vague description, using made-up course files](docs/screenshots/personal-search.png)
+
+- **Private:** searching and asking run on the Mac with network access blocked. No account, API key or server.
+- **Vague searches:** it combines meaning, keywords, file names, dates and file types, and tolerates typos.
+- **Ask:** the model built into macOS drafts an answer, and code checks each line against a quote from your files. It can still be wrong, so the quotes are shown.
+- **Copies:** it lists files saved more than once and moves the extras to the Trash only after you confirm.
+
+I tested it on a semester of my own course files with 38 questions set aside until the end. The right document came first for 84% and in the first five for all of them, with a 13 ms median. The questions came from the same author as the code, so treat that as weaker evidence than questions from other people. The [full results](personal-search/RESULTS.md) include what it got wrong.
+
+It needs macOS 14 or later and is built from source. Ask needs macOS 26 with Apple Intelligence. See the [setup guide](personal-search/README.md).
+
 ## Running it
+
+This sets up the product search. The Mac app has its own [setup guide](personal-search/README.md).
 
 You need a C++20 compiler, Boost 1.75+, Python 3.11, and Node 22.12+.
 

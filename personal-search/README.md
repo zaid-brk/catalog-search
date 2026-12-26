@@ -8,6 +8,8 @@ Describe a file you half remember, look for a passage, or ask a question about y
 
 `find` and `search` never use a generative model.
 
+![A vague description finding the right lecture slide, using made-up files](../docs/screenshots/personal-search.png)
+
 ## Setup
 
 You need Xcode Command Line Tools, Boost 1.75+, CMake 3.24+ and Python 3.11. Run from the repository root.

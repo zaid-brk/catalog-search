@@ -199,6 +199,13 @@ def control(directory, action, source=None):
                 data["files"].remove(path)
             # Readers stop using this source before we wait for the writer.
             data["purge"] = True
+        elif action == "add":
+            [path] = roots_for([source], directory)
+            if any(contains(Path(a), Path(b)) for root in data["roots"] for a, b in ((root, path), (path, root))):
+                raise ValueError("This overlaps a source that is already selected.")
+            data["roots"].append(path)
+            if Path(path).is_file():
+                data["files"].append(path)
         else:
             data["paused"] = action == "pause"
         save(directory, data)

@@ -67,10 +67,11 @@ docs update ~/.school-index
 docs watch ~/.school-index --interval 30
 docs pause ~/.school-index
 docs resume ~/.school-index
+docs add ~/.school-index ~/Documents/Work
 docs remove ~/.school-index ~/Documents/Trips
 ```
 
-`update` runs once and `watch` keeps going until you stop it. Neither installs anything. Only new or edited text is encoded again, and a renamed file keeps its passages. A changed or deleted file disappears from results at once, even before the next update. `remove` stops results from a source immediately and deletes its passages from the index. It never touches the original files.
+`update` runs once and `watch` keeps going until you stop it. Neither installs anything. Only new or edited text is encoded again, and a renamed file keeps its passages. A changed or deleted file disappears from results at once, even before the next update. `add` indexes one more file or folder. `remove` stops results from a source immediately and deletes its passages from the index. It never touches the original files.
 
 `pause` stops watch from publishing changes until `resume`. `retry` runs one update even while paused.
 

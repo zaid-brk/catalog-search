@@ -140,11 +140,14 @@ python personal-search/search.py search "$demo/index" "$question" --mode hybrid
 
 Use Open source to jump to page 2. Omit `--view` for terminal output only. The printed open command checks the stable passage again before opening. Press Ctrl-C to cancel. Drop `--llm apple` to keep Ask off. There is no persistent setting, answer cache, download, network listener or cloud fallback. If the model is missing, busy or fails, use the last command. The optional `--model` path selects MiniLM only. Ask accepts the same folder, type and date filters as Search.
 
-Ask uses hybrid exact retrieval and checks up to 50 grouped results for conflicting values. It sends at most six short passages to a new on-device session through a local pipe. The helper gets no tools or inherited credentials and runs with outbound networking denied. The app maps each numbered reference back to its retrieved passage. A generated answer must match a complete short value or statement about the requested subject. The app supplies the exact quote and location, then checks the snapshot, permissions and file fingerprints again before output.
+Ask uses hybrid exact retrieval. It checks the snapshot, source permissions and file fingerprints before and after inference. Each request uses a fresh on-device session with at most six choices, no tools or inherited credentials and outbound networking denied. Recompile the Swift generation helper after updating.
 
-This is conservative English fact extraction. Try "When is the history essay due?", "What is the hotel code?", "Where is the seminar?" or "Who is the project lead?". It expects a direct statement on its own line with the same subject. Paraphrases, wrapped lines and unsupported formats can lead to refusal. Ask skips an entire hit document when a passage contains warning words such as "ignore", "incorrect" or "if". This can exclude ordinary documents too. A conflicting direct statement in a discarded passage blocks the answer without showing the suspect quote. Conflicts outside the retrieved passages or recognized wording can be missed. A source can itself be wrong, malicious or misread by OCR. Check the original before relying on an answer.
+- For direct facts like "When is the history essay due?", Ask checks for a matching statement and competing values among up to 50 grouped hits. It accepts only the complete value or statement from the referenced passage. Conflicts can produce two citations or a warning if a source is suspect.
+- For questions like "Why do the greenhouse vents open automatically?", Ask ranks shorter excerpts by word overlap and MiniLM similarity. The model selects a numbered excerpt or declines. The displayed answer uses the selected source text with whitespace simplified. A separate citation preserves the literal text. When a retrieved Markdown heading provides context, it gets its own citation.
 
-Run the offline checks below after compiling the helpers. The second command exercises the actual system model. See [measurements and limitations](RESULTS.md).
+Ask can use wrapped prose, short lists and explanations containing "if" or "not". It filters suspected instructions and checks neighboring sections for misleading context. These checks are conservative heuristics. They can miss attacks, hide valid passages, or return a related passage that only partly answers the question. Precise values such as deadlines still require supported phrasing. Ask does not resolve every contradiction, calculate new results or combine arbitrary passages into an essay. Check the original, especially for OCR, tables and diagrams.
+
+Run the offline checks below after compiling the helpers. The excerpt tests and evaluator exercise the actual system model. See [measurements and limitations](RESULTS.md).
 
 ```sh
 offline_test() {
@@ -152,5 +155,6 @@ offline_test() {
     /usr/bin/env -i HOME="$HOME" PATH="$PATH" .venv-semantic/bin/python "$@"
 }
 offline_test personal-search/test_ask.py -v
+offline_test personal-search/test_excerpts.py -v
 offline_test personal-search/evaluate_ask.py
 ```

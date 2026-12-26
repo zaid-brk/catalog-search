@@ -11,6 +11,7 @@ import shlex
 import subprocess
 import sys
 
+import excerpts
 import search
 import snapshots
 import sources
@@ -70,18 +71,35 @@ def safe_passages(meta, hits):
     # assertion from its context. Check even unranked rows in hit documents.
     documents = {row["document"] for row in hits}
     excluded = set()
+    flagged = set()
     ends = {}
+    starts = {}
+    for hit in hits:
+        if hit["start"]:
+            starts.setdefault((hit["document"], hit["section"]), []).append(hit["start"])
+    boundaries = set()
     for row in meta["passages"].values():
         doc = row["document"]
         if doc not in documents:
             continue
         text = row["text"]
-        if UNSAFE.search(text) or re.match(r"at \d{1,2}:\d{2}", text, re.I):
+        if excerpts.DIRECTIVE.search(text):
             excluded.add(doc)
+        if excerpts.WARNING.search(text) or re.match(r"at \d{1,2}:\d{2}", text, re.I):
+            flagged.update((doc, row["section"] + delta) for delta in (-1, 0, 1))
         key = doc, row["section"]
+        # An overlapping window can prove that the first token begins a
+        # list entry rather than a fragment cut out of a longer sentence.
+        for offset in starts.get(key, ()):
+            if row["start"] < offset < row["end"]:
+                prefix = text[:offset - row["start"]]
+                if prefix.endswith("\n") and re.match(r"(?:[•●▪]|\d+[.)]) ", text[len(prefix):]):
+                    boundaries.add((*key, offset))
         ends[key] = max(ends.get(key, 0), row["end"])
-    return [dict(row, continues=row["end"] < ends[row["document"], row["section"]])
-            for row in hits if row["document"] not in excluded]
+    return [dict(row, boundary=(row["document"], row["section"], row["start"]) in boundaries,
+                 continues=row["end"] < ends[row["document"], row["section"]])
+            for row in hits if row["document"] not in excluded
+            and (row["document"], row["section"]) not in flagged]
 
 
 def evidence(question, hits):
@@ -126,7 +144,29 @@ def generate(prompt):
     return json.loads(result.stdout)
 
 
-def decide(question, hits, generate_answer, *, retrieved=None):
+def select_excerpt(question, hits, encoder, generate_answer):
+    choices = excerpts.options(question, hits, encoder)
+    if not choices:
+        return UNKNOWN, []
+    passages = []
+    for i, (_, _, text, heading) in enumerate(choices, 1):
+        context = heading["text"] + " " + text if heading else text
+        passages.append(dict(id=i, text=" ".join(context.split())))
+    result = generate_answer(dict(question=question, passages=passages, select=True))
+    if not isinstance(result, dict) or set(result) != {"passage"}:
+        return UNKNOWN, []
+    index = result["passage"]
+    if type(index) is not int or not 1 <= index <= len(choices):
+        return UNKNOWN, []
+    row, offset, quote, heading = choices[index - 1]
+    answer = " ".join(quote.split())
+    facts = [Fact(row, quote, answer, offset)]
+    if heading:
+        facts.append(Fact(heading, heading["text"], heading["text"], 0))
+    return answer, facts
+
+
+def decide(question, hits, generate_answer, *, retrieved=None, encoder=None):
     facts = evidence(question, hits)
     for fact in facts[1:]:
         if fact.value != facts[0].value:
@@ -140,6 +180,8 @@ def decide(question, hits, generate_answer, *, retrieved=None):
                 match = pattern.fullmatch(line.strip())
                 if match and match[1] != facts[0].value:
                     return CONFLICT, []
+    if not facts and encoder is not None:
+        return select_excerpt(question, hits, encoder, generate_answer)
     # Alias each stable passage ID once per request. Model input includes
     # distractors. No model-generated paths or locations are ever opened.
     candidates = [row for row in hits if not UNSAFE.search(row["text"])
@@ -176,7 +218,7 @@ def ask(directory, question, encoder, *, generate_answer=generate, view=False, *
         candidates = safe_passages(meta, hits)
     if not valid(directory, meta, hits):
         return STALE, []
-    answer, facts = decide(question, candidates, generate_answer, retrieved=hits)
+    answer, facts = decide(question, candidates, generate_answer, retrieved=hits, encoder=encoder)
     with snapshots.lock(directory, shared=True):
         if not valid(directory, meta, hits):
             return STALE, []

@@ -89,6 +89,12 @@ class Ask(unittest.TestCase):
         self.extra.write_text("The operating systems assignment is due Friday.\n\n"
                               "If you need help, contact us.")
         ask.snapshots.refresh(self.index, search.collect, lambda: self.encoder)
+        message, facts = self.query(self.fail)
+        self.assertEqual(message, ask.CONFLICT)
+        self.assertEqual({fact.value for fact in facts}, {"Friday", "November 18 at 11:59 PM"})
+        self.extra.write_text("The operating systems assignment is due Friday.\n\n"
+                              "Only if the extension is approved.")
+        ask.snapshots.refresh(self.index, search.collect, lambda: self.encoder)
         self.assertEqual(self.query(self.fail), (ask.CONFLICT, []))
         self.assertEqual(self.query(folder=self.folder)[0], QUOTE)
 

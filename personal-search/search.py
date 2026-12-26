@@ -64,9 +64,14 @@ def describe(path, roots, parts):
 
 
 def extract(path, doc_id, doc, roots, encoder):
-    parts, rows = [], {}
-    for section, part in enumerate(sources.sections(path)):
-        parts.append(part)
+    rows = {}
+    try:
+        parts = list(sources.sections(path))
+    except (OSError, ValueError):
+        raise
+    except Exception as error:
+        # Parsers fail in many ways on damaged files. One file must not stop the rest.
+        raise ValueError(f"Damaged file ({type(error).__name__})") from error
     doc.update(describe(path, roots, parts))
     for section, part in enumerate(parts):
         for left, right in chunks.windows(part.text, encoder.offsets(part.text)):
@@ -258,10 +263,16 @@ class Session:
         else:
             names, k = [""], 1000
         scores = np.full(len(catalog.rows), -1, dtype=np.float32)
-        for name in names:
-            for hit in self.worker.request(dict(strategy=strategy, probes=probes, brand=name, k=k, vector=vector,
-                                                model_id=self.encoder.model_id))["hits"]:
-                scores[hit["row"]] = hit["score"]
+        try:
+            for name in names:
+                for hit in self.worker.request(dict(strategy=strategy, probes=probes, brand=name, k=k, vector=vector,
+                                                    model_id=self.encoder.model_id))["hits"]:
+                    scores[hit["row"]] = hit["score"]
+        except BaseException:
+            # A reply may still be on its way. Start a new worker for the next query.
+            self.close()
+            self.version = None
+            raise
         found = scores > -1
         scores[~found] = scores[found].min(initial=0.2) - 0.02
         return scores

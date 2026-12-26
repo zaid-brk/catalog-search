@@ -41,7 +41,11 @@ There were 175 questions. 92 were used while building. The other 83 were frozen 
 
 Expected facts are matched by pattern in the answer and its quotes, which is generous. Every answer was also read against its quotes. Of the 26 held-out answers, one was wrong, one was right but cited an unrelated sentence, one was circular and three were partial.
 
-Those first two led to stricter checks after the held-out run. With them the held-out set gives 25 answers, 22 complete and none of the two errors. That is no longer a held-out result. Of the 36 development answers with the stricter checks, 28 were good, four partial and four wrong or unhelpful.
+Those first two led to stricter checks after the held-out run. An independent reviewer then wrote 26 more Ask questions with answers known in advance or known to be missing. It got 14 of 18 right, one wrong and three declined, and 7 of 8 unanswerable questions declined. The errors were a date assembled from unrelated numbers, a rule from the wrong course and a room taken from the wrong form field. All three now decline.
+
+With every later fix, the held-out questions give 25 answers, 22 complete, and 14 of 14 declined. Development questions give 31 complete and 10 of 10 declined. Neither is a held-out result any more. The table above is from `bbe345b`.
+
+An earlier hand count of 36 development answers found 28 good, four partial and four wrong or unhelpful.
 
 ### Ranking choices, held-out documents
 
@@ -84,6 +88,8 @@ The peak while building comes from PyTorch, which now loads only for 1,500 or mo
 | 6,554 (real) | 23 s | 30 MB | 13 / 16 ms | 0.27 s | not measured |
 | 19,905 | 42 s | 84 MB | 25 / 28 ms | 0.41 s | 908 MB, with the build |
 | 59,659 | 120 s | 252 MB | 52 / 62 ms | 0.73 s | 1.2 GB, with the build |
+
+With this many near-identical distractors, hybrid search ranks the right document first for 9 of 11 questions at 19,905 passages and 8 of 11 at 59,659, down from 11 of 11 on the small set. All 11 stay in the first five at 59,659, and 10 at 19,905.
 
 The 59,659 run shared the machine with other tests. An update rewrites the whole index, so its cost grows with the library even when one file changes.
 

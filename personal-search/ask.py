@@ -19,6 +19,7 @@ STALE = "Sources changed while answering. Ask again."
 BUDGET = 6000
 TIMEOUT = 45
 LISTING = re.compile(r"^\s*(?:which|what)\s+(?:of my\s+)?(?:documents?|files?|notes|pdfs?|reports?)\b", re.I)
+COMPARE = re.compile(r"\b(?:compare|differ\w*|versus|vs|both|between)\b|(?-i:[A-Z]\w+,? and [A-Z])", re.I)
 AMOUNT = re.compile(r"\bhow (?:many|much|long|old|far|fast|big)\b", re.I)
 EXPLAIN = re.compile(r"^\s*(?:how (?:do|does|did|can|should|to)|why|explain)\b", re.I)
 SUMMARY = re.compile(r"^\s*(?:please\s+)?(?:summari[sz]e|give me a summary of|what is .{3,60} about\??$)", re.I)
@@ -176,15 +177,25 @@ def locate(item, start, end):
     return None
 
 
+def folder_terms(session):
+    return grounding.terms(" ".join(" ".join(Path(doc["name"]).parent.parts[:2]) for doc in session.catalog.info))
+
+
+def places(question, session):
+    """Question words that name one of the user's top folders, such as a course."""
+    folders = folder_terms(session)
+    return {word for word in grounding.terms(question) if not missing({word}, folders)}
+
+
 def subjects(question, session):
-    """Question words that pick a subject: names, numbers and the user's top folders."""
-    folders = grounding.terms(" ".join(" ".join(Path(doc["name"]).parent.parts[:2]) for doc in session.catalog.info))
-    named = {word for word in grounding.terms(question) if not missing({word}, folders)}
-    return grounding.names(question) | {lexical.stem(v) for v in grounding.values(question)} | named
+    """Question words that pick a subject: names, numbers, dates and top folders."""
+    fixed = {lexical.stem(word) for word in grounding.DAYS + grounding.MONTHS if word != "may"}
+    return grounding.names(question) | places(question, session) | {
+        word for word in grounding.terms(question) if word[0].isdigit() or word in fixed}
 
 
 def scope(item, session):
-    """Everything known about where a passage came from. HIST-106 also counts as history."""
+    """Everything known about where a passage came from. HIST-200 also counts as history."""
     doc = session.meta["documents"][item["document"]]
     return grounding.terms(" ".join([item["text"], item["context"], doc["title"], doc["name"]]))
 
@@ -230,7 +241,7 @@ def answer(session, question, generate_answer=None, **filters):
         return empty
     claims, cited, used = [], [], []
     text = result.get("text") if isinstance(result, dict) else None
-    around = {id(item): scope(item, session) for item in offered}
+    around = {id(item): scope(item, session) for item in passages}
     asked = subjects(question, session)
     for text, choice in lines(text) if isinstance(text, str) else []:
         # A lone date or number does not explain anything.
@@ -238,8 +249,9 @@ def answer(session, question, generate_answer=None, **filters):
             continue
         if any(grounding.terms(text) <= grounding.terms(old) for old, _ in claims):
             continue
-        # A claim may only name subjects that its own source mentions.
-        named = grounding.terms(text) & asked
+        # The source of each line must be about what was asked. Only a comparison may
+        # take its subjects from different sources.
+        named = grounding.terms(text) & asked if COMPARE.search(question) else asked
         usable = [item for item in offered if not missing(named, around[id(item)])]
         hinted = [offered[choice - 1]] if choice and choice <= len(offered) else []
         proof = grounding.support(text, question, [item for item in usable if item in hinted]) or (
@@ -268,9 +280,18 @@ def answer(session, question, generate_answer=None, **filters):
     if missing(asked, sources) or re.match(r"\s*why\b", question, re.I) and (
             2 * len(missing(wanted, sources)) > len(wanted)):
         claims = []
+    # Lines about the right course still have to touch what was asked about it.
+    quoted = grounding.terms(" ".join([text for text, _ in claims] + [
+        c["quote"] + " " + item["context"] for c, item in zip(cited, used)]))
+    # "Histogram" also starts like HIST-200. If the text uses the word, it is the topic.
+    course = {word for word in places(question, session) if word not in quoted or word in folder_terms(session)}
+    topic = wanted - (asked - quoted) - course
+    if course and topic and missing(topic, quoted) == topic:
+        claims = []
     disputes = []
     if claims:
-        found = grounding.conflicts([(item, c["quote"]) for item, c in zip(used, cited)], passages,
+        found = grounding.conflicts(question, [(item, c["quote"]) for item, c in zip(used, cited)],
+                                    [item for item in passages if not missing(asked, around[id(item)])],
                                     session.get_encoder().encode)
         for proof in found:
             citation = locate(*proof)

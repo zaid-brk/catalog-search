@@ -46,7 +46,8 @@ def kind_of(path):
 
 
 def skip(path, reason):
-    print(f"Skipped {path}: {reason}", file=sys.stderr)
+    text = f"Skipped {path}: {reason}"
+    print("".join(c if c.isprintable() else " " for c in text), file=sys.stderr)
 
 
 def check_local(path):
@@ -190,7 +191,7 @@ def slides(archive):
 
 
 class Html(HTMLParser):
-    HIDDEN = {"script", "style", "noscript", "template", "svg", "head"}
+    HIDDEN = {"script", "style", "noscript", "template", "svg"}
     BLOCK = {"p", "div", "li", "br", "tr", "section", "article", "table", "ul", "ol", "pre", "dt",
              "dd", "blockquote", "header", "footer", "nav", "main", "details", "summary", "figure"}
 

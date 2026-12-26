@@ -71,7 +71,7 @@ def state(directory):
     if not file.is_file():
         raise ValueError("No index here, or it predates this version. Build a new index.")
     data = json.loads(file.read_bytes())
-    if data.get("format") != FORMAT:
+    if not isinstance(data, dict) or data.get("format") != FORMAT:
         raise ValueError("This index was made by another version. Build a new index.")
     if not VERSION.fullmatch(data["version"]):
         raise ValueError("Invalid snapshot version.")

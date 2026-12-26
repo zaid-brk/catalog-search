@@ -158,6 +158,8 @@ class Files(Search):
         deck(self.folder / "L09.pptx", ["Mars rover landing", "Parachutes slow the descent\nRetrorockets fire last"])
         self.write("page.html", "<html><head><title>Volcano guide</title><script>hiddenword()</script></head>"
                                 "<body><h2>Magma</h2><p>Magma is molten rock.</p></body></html>")
+        self.write("open.html", "<html><head><title>Ferry</title><meta charset=utf-8><body><p>The ferry leaves early.</p>")
+        self.write("damaged.html", "<p>Before</p><![foo bar]>")
         self.write("node_modules/pkg/README.md", "Parachutes hiddenword")
         self.write(".secret/notes.md", "Parachutes hiddenword")
         self.write("app/package.json", "{}")
@@ -165,10 +167,11 @@ class Files(Search):
         self.write("dist/essay.txt", "A folder called dist outside a project is kept.")
         session = self.session()
         self.assertEqual({Path(d["path"]).name for d in session.meta["documents"].values()},
-                         {"L09.pptx", "page.html", "essay.txt"})
+                         {"L09.pptx", "page.html", "essay.txt", "open.html"})
         self.assertNotIn("hiddenword", json.dumps(session.meta["passages"]))
         hit = session.search("retrorockets")[1][0]
         self.assertEqual(hit["location"], "slide 2")
+        self.assertIn("leaves early", session.search("ferry leaves")[1][0]["text"])
         hit = session.search("molten rock")[1][0]
         self.assertIn("Magma", hit["context"] + hit["text"])
 
@@ -240,6 +243,14 @@ class Discovery(Search):
                 search.update(self.index, search.DEFAULT_MODEL, "remove", self.folder), np.zeros(384))[1] + 1):
             self.assertEqual(session.find("rain jacket")[1], [])
         self.assertEqual(session.find("rain jacket")[1], [])
+
+    def test_interrupted_query_cannot_leak_into_the_next(self):
+        session = self.session()
+        before = session.find("rain jacket")[1][0]["score"]
+        with patch.object(session.worker, "request", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            session.find("sourdough")
+        self.assertIsNone(session.worker)
+        self.assertEqual(session.find("rain jacket")[1][0]["score"], before)
 
     def test_edit_that_keeps_size_and_date_is_noticed(self):
         session = self.session()

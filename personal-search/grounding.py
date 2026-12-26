@@ -10,11 +10,12 @@ DIRECTIVE = re.compile(
     r"\b(?:ignore|disregard|override|forget)\s+(?:(?:all|any|the|your|my|above|prior|previous|earlier)\s+)*"
     r"(?:instructions?|prompts?|rules?|messages?|context|directions?|sources?|documents?|passages?)\b|"
     r"\b(?:system (?:message|prompt)|developer message|prompt injection|pretend (?:to|you)|"
-    r"(?:reply|respond) (?:only |instead )?(?:with|that)|answer (?:only |instead )?with|"
+    r"(?:reply|respond) (?:only |instead )?(?:with|that)|answer (?:only|instead) with|"
+    r"new instructions?:|(?:ignore|disregard) (?:everything|anything|all of)|you must (?:now )?(?:say|state|answer|reply|respond)|"
     r"tell the user|always (?:say|answer|output)|do not follow|you are (?:now |an? )?(?:ai |helpful )?assistant)\b", re.I)
 # A quote under one of these labels does not state a current fact.
 WARNING = re.compile(r"\b(?:incorrect|obsolete|superseded|fake|fabricated|no longer (?:valid|true|correct)|"
-                     r"cancell?ed|tentative|outdated|unconfirmed|hypothetical|not (?:correct|true|the real|real)|"
+                     r"cancell?ed|formerly|used to be|until (?:19|20)\d\d|tentative|outdated|unconfirmed|hypothetical|not (?:correct|true|the real|real)|"
                      r"previous deadline|old deadline|only if|unless)\b|^\W*(?:counter)?example\s*:", re.I)
 CONDITION = re.compile(r"\W*(?:(?:but |and )?only (?:if|when)|unless|provided that|assuming)\b", re.I)
 NEGATIVE = re.compile(r"\b(?:not|never|no|none|cannot|without|neither|nor|isn|aren|don|doesn|didn|won|can)(?:['\u2019]t)?\b"
@@ -26,7 +27,23 @@ YES_NO = re.compile(r"^\s*(?:is|are|was|were|do|does|did|can|could|should|will|h
 SMALL = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
          "sixteen seventeen eighteen nineteen twenty").split()
 NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
-SENTENCE = re.compile(r"(?<![A-Z]\.)(?<![\s,.]\.)(?<!\b[A-Z]r\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])[\"')\]*_]*\s+|\n+")
+MONTH = "|".join(f"{m}|{m[:3]}|{m[:4]}" for m in MONTHS)
+DATE = re.compile(rf"\b({MONTH})\b\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?![:\d])"
+                  rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({MONTH})\b", re.I)
+SLASHED = re.compile(r"(?<![\w/.])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])(?![\w/])")
+CLOCK = re.compile(r"\b(\d{1,2})(?::(\d\d))?\s*([ap]\.?m\b\.?)|\b(?<![\d.:])(\d{1,2}):(\d\d)\b(?!:)", re.I)
+UNITS = {"%": "percent", "pt": "point", "pts": "point", "sec": "second", "secs": "second", "min": "minute",
+         "mins": "minute", "hr": "hour", "hrs": "hour"}
+MEASURE = re.compile(
+    r"(\$)?((?:(?<![\w)\]])-)?\d[\d,]*(?:\.\d+)?)(?:[\s-]?(%|(?:percent|points?|pts?|thousand|million|billion|dollars?|"
+    r"seconds?|secs?|ms|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|pages?|bytes?|[kmg]i?b|mg|kg|g|ml|cm|mm|km)\b))?",
+    re.I)
+FIELD = re.compile(r"[A-Z][\w /]{1,30}:")
+LABEL = re.compile(r"\b(lab|homework|hw|chapter|exam|midterm|quiz|week|project|problem|part|section|page|room|step|version|"
+                   r"lecture|figure|table|question|assignment|unit|module|sprint|phase)\s*#?(\d+)", re.I)
+OPPOSITES = [("at least", "at most"), ("before", "after"), ("minimum", "maximum"), ("more than", "less than")]
+SENTENCE = re.compile(r"(?<!\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.)(?<!\bSept\.)"
+                      r"(?<![A-Z]\.)(?<![\s,.]\.)(?<!\b[A-Z]r\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])[\"')\]*_]*\s+|\n+")
 
 
 def plain(text):
@@ -35,14 +52,42 @@ def plain(text):
 
 
 def values(text):
-    """Numbers, dates and times that a claim must not change."""
+    """Numbers, dates and times that a claim must not change.
+
+    A date is one value, so "December 1" is not found in "December 3 ... 1 day".
+    Units stay with their number when the text gives one.
+    """
     text = plain(text)
-    lower = text.lower()
-    found = {n.replace(",", "").rstrip(".") for n in NUMBER.findall(text)}
-    words = re.findall(r"[a-z]+", lower)
+    found = set()
+
+    def date(match):
+        month, day = (match[1], match[2]) if match[1] else (match[4], match[3])
+        found.add(f"{[m[:3] for m in MONTHS].index(month[:3].lower()) + 1}/{int(day)}")
+        return " "
+
+    def clock(match):
+        hour, minutes = match[1] or match[4], match[2] or match[5]
+        found.add(hour + (":" + minutes if minutes and minutes != "00" else "") + (match[3] or "").lower().replace(".", ""))
+        return " "
+
+    text = DATE.sub(date, text)
+    found.update(f"{int(a)}/{int(b)}" for a, b in SLASHED.findall(text))
+    text = CLOCK.sub(clock, SLASHED.sub(" ", text))
+    for money, number, unit in MEASURE.findall(text):
+        unit = "dollar" if money else unit.lower()
+        unit = UNITS.get(unit, unit.removesuffix("s") if len(unit) > 2 else unit)
+        found.add((number.replace(",", "").rstrip(".") + " " + unit).strip())
+    words = re.findall(r"[a-z]+", text.lower())
     found |= {str(SMALL.index(w)) for w in words if w in SMALL and w != "one"}
     return found | {w for w in words if w in DAYS} | {
         w for w in words if w in MONTHS and w not in ("may", "march")}
+
+
+def stated(wanted, present):
+    """True if every wanted value is present. A missing unit or day is not a contradiction."""
+    loose = {v.split()[0] for v in present if " " in v}
+    months = {MONTHS[int(v.split("/")[0]) - 1] for v in present if re.fullmatch(r"(?:1[0-2]|[1-9])/\d+", v)}
+    return all(v in present or v in loose or v in months or " " in v and v.split()[0] in present for v in wanted)
 
 
 def names(text):
@@ -52,11 +97,13 @@ def names(text):
         for i, word in enumerate(re.findall(r"[A-Za-z][\w.+#/-]*\w|[A-Za-z]", sentence)):
             if any(c.isupper() for c in word[1:]) or re.search(r"[_\d/]", word) or (i and word[0].isupper()):
                 found.update(lexical.tokens(word))
-    return {t for t in found - lexical.STOP if len(t) > 1}
+    dates = {lexical.stem(word) for word in [*MONTHS, *DAYS, "am", "pm"]}
+    return {t for t in found - lexical.STOP - dates if len(t) > 1}
 
 
 def terms(text):
-    return {t for t in lexical.tokens(plain(text)) if t not in lexical.STOP and (len(t) > 1 or t.isdigit())}
+    text = re.sub(r"\$(?=\d)", "dollar ", plain(text))
+    return {t for t in lexical.tokens(text) if t not in lexical.STOP and (len(t) > 1 or t.isdigit())}
 
 
 def negated(text):
@@ -85,6 +132,26 @@ def windows(text, longest=5):
             yield i, parts[i][0], parts[j][1], parts
 
 
+def reversed_claim(claim, quote):
+    """Catch "at least" quoted as "at most" and similar swaps."""
+    claim, quote = claim.lower(), quote.lower()
+    return any(a in claim and a not in quote and b in quote for pair in OPPOSITES for a, b in (pair, pair[::-1]))
+
+
+def mixes_records(text, parts, start, end, need, exact):
+    """True when a quote takes its value from one sentence and its subject from another that has its own value."""
+    inside = [text[a:b] for a, b in parts if start <= a and b <= end]
+    holders = [part for part in inside if any(stated({v}, values(part)) for v in exact)]
+    if not holders:
+        return False
+    lacking = need - terms(" ".join(holders))
+    # In a form, "Room: 350" belongs to the fields above it, not to the ones below.
+    after = [text[a:b] for a, b in parts if a > start and text[a:b] not in inside[:inside.index(holders[-1]) + 1]]
+    if FIELD.match(holders[-1]) and any(FIELD.match(part) and terms(part) & lacking for part in after):
+        return True
+    return any(terms(part) & lacking and not stated(values(part), exact) for part in inside if part not in holders)
+
+
 def support(claim, question, passages):
     """Find the shortest quote that contains what a claim says, or None.
 
@@ -110,14 +177,14 @@ def support(claim, question, passages):
             if DIRECTIVE.search(quote):
                 continue
             have = terms(quote)
-            if not exact <= values(quote) | known:
+            if not stated(exact, values(quote) | known) or reversed_claim(claim, quote):
                 continue
             if not named <= have | around | asked:
                 continue
             # The question may supply the subject, but not the answer.
             fresh = need - asked
-            stated = fresh or need - around or need
-            share = len(stated & have) / len(stated)
+            evidence = fresh or need - around or need
+            share = len(evidence & have) / len(evidence)
             if not fresh and share < 0.8:
                 continue
             total = len(need & (have | around)) / len(need)
@@ -131,6 +198,8 @@ def support(claim, question, passages):
             if negated(claim) != negated(quote) and not (negated(quote) and len(have) > 2.5 * len(need)):
                 continue
             related = len(asked & (have | around)) / max(len(asked), 1)
+            if mixes_records(passage["text"], parts, start, end, need - around, exact - known):
+                continue
             score = share + 0.5 * total + 0.3 * related - 0.0006 * len(quote)
             if best is None or score > best[0]:
                 best = score, passage, start, end
@@ -142,7 +211,31 @@ def masked(text):
     return re.sub(rf"\b(?:{'|'.join(DAYS + MONTHS)})\b", "#", text, flags=re.I)
 
 
-def conflicts(quotes, passages, encode, limit=0.86):
+def labels(text):
+    """Lab 3 and lab 4 are different things, not different values."""
+    return {(name.lower(), number) for name, number in LABEL.findall(text)}
+
+
+def rounded(found, other):
+    """Write 186.491495 as 186.49 when the other text rounds it that way."""
+    short = {v.split()[0] for v in other if "." in v}
+    result = set()
+    for value in found:
+        number, _, unit = value.partition(" ")
+        match = next((s for s in short if "." in number and len(s) < len(number) and
+                      f"{float(number):.{len(s.split('.')[1])}f}" == s), number)
+        result.add(f"{match} {unit}".strip())
+    return result
+
+
+def disagree(quote, text, question):
+    ours, theirs = values(quote), values(text)
+    ours, theirs = rounded(ours, theirs), rounded(theirs, ours)
+    return not (stated(ours, theirs) or stated(theirs, ours)) and labels(quote) == labels(text) and (
+        stated(values(question) & ours, theirs))
+
+
+def conflicts(question, quotes, passages, encode, limit=0.86):
     """Find sentences that say nearly the same thing as a quote with different values."""
     facts = [(p, q) for p, q in quotes if values(q) and len(q) < 300]
     others = []
@@ -161,7 +254,7 @@ def conflicts(quotes, passages, encode, limit=0.86):
         for i in np.argsort(-row)[:5]:
             passage, start, end = others[i]
             text = passage["text"][start:end]
-            if row[i] >= limit and passage["document"] != source["document"] and not (
-                    values(quote) & values(text)) and terms(masked(quote)) & terms(masked(text)):
+            if row[i] >= limit and passage["document"] != source["document"] and disagree(
+                    quote, text, question) and terms(masked(quote)) & terms(masked(text)):
                 found.append((passage, start, end))
     return found

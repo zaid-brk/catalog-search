@@ -54,6 +54,35 @@ class Grounding(unittest.TestCase):
         self.assertIsNone(self.supported("The CHEM 101 lecture is held in CHEM 101.", "Where is the CHEM 101 lecture held?",
                                          text="| CHEM 101 | Lecture, lab, notes |"))
 
+    def test_values_are_not_assembled_from_pieces(self):
+        for claim, text in [
+                ("Lab 5 is due December 1.", "December 3: Short recall and due questions. Good in 1 day, then 5 days for a lab."),
+                ("The final is on May 4.", "The midterm is on May 4. The final is on May 9."),
+                ("The dose is 5 mg.", "The dose is 5 g."), ("The quiz is worth 10 points.", "The quiz is worth 10 percent."),
+                ("The low is 5 degrees.", "The low is -5 degrees."), ("The meeting is at 5 PM.", "The meeting is at 5 AM."),
+                ("Bring at most 3 guests.", "Bring at least 3 guests."),
+                ("The lab meets in Hall 350.", "Meeting place: Hall 350\nMeeting type: LAB\nMeeting place: Hall 596"),
+                ("Dana is the treasurer.", "Dana was the treasurer until 2023.")]:
+            self.assertIsNone(self.supported(claim, "What does it say?", text=text), claim)
+        for claim, text in [
+                ("The essay is due December 1.", "Essay due Dec. 1, 2026"), ("The room opens at 5 PM.", "Room opens 5:00 p.m."),
+                ("The timer is 60 seconds.", "A 60-second timer"), ("The fee is 20 dollars.", "The fee is $20."),
+                ("The trip is in December.", "The trip is December 14.")]:
+            question = f"What about the {claim.split()[1]}?"
+            self.assertTrue(self.supported(claim, question, text=text), claim)
+
+    def test_disagreements(self):
+        for a, b, expected in [
+                ("The report is due June 3.", "The report is due June 9.", True),
+                ("The essay is due December 10 at 5 PM.", "The essay is due December 12 at 5 PM.", True),
+                ("Homework 3 is worth 20 points.", "Homework 3 is worth 25 points.", True),
+                ("Homework 3 is worth 20 points.", "Homework 4 is worth 25 points.", False),
+                ("Rent is 900 dollars, due on day 5.", "Rent is 950 dollars, due on day 5.", True),
+                ("The copy took 186.491495 seconds.", "The copy took 186.49 seconds.", False),
+                ("The copy took 186.491495 seconds.", "The copy took 186.52 seconds.", True),
+                ("The essay is due December 10.", "The essay is due Dec 10 at 5 PM.", False)]:
+            self.assertEqual(grounding.disagree(a, b, "What does it say?"), expected, (a, b))
+
     def test_nearby_warnings(self):
         for options in [dict(before="Incorrect deadline:"), dict(context="Obsolete schedule"),
                         dict(after="Only if approved."), dict(text="Example: " + QUOTE),
@@ -128,6 +157,19 @@ class Ask(unittest.TestCase):
         self.assertEqual(self.ask("What is Benjamin's hotel code?", says("The hotel code is QX7RTL."))["claims"], [])
         mixed = self.ask("What is the hotel code?", says("The hotel code is QX7RTL.", "Checkout is at 10 AM."))
         self.assertEqual([text for text, _ in mixed["claims"]], ["The hotel code is QX7RTL."])
+
+    def test_each_line_needs_the_right_subject(self):
+        for name, text in [("BIO-201/syllabus.md", "The late penalty is 10 percent per day."),
+                           ("CHEM-101/guide.md", "Review acids, bases and titration before the exam.")]:
+            (self.root / "courses" / name).parent.mkdir(parents=True)
+            (self.root / "courses" / name).write_text(text)
+        with patch.object(search, "load_encoder", return_value=self.encoder):
+            search.build(self.root / "courses", self.root / "other", search.DEFAULT_MODEL)
+        with search.Session(self.root / "other", encoder=self.encoder) as session:
+            lines = says("The late penalty is 10 percent per day.", "Review acids, bases and titration before the exam.")
+            texts = [text for text, _ in ask.answer(session, "What is the late penalty in CHEM 101?", lines)["claims"]]
+            self.assertEqual(texts, [])
+            self.assertTrue(ask.answer(session, "What is the late penalty in BIO 201?", lines)["claims"])
 
     def test_empty_answers_are_dropped(self):
         self.assertEqual(self.ask("How long is the lab setup?", says("The lab setup takes some time."))["claims"], [])

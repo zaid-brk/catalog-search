@@ -6,7 +6,7 @@
     python evaluate.py --scale 20000         latency and size with more passages
 
 Each question is {"q": text, "docs": [glob, ...], "facts": [regex, ...]}. Globs match
-document names like "Fall/HIST-106/essay.pdf". Leave docs empty when nothing answers it.
+document names like "School/HIST-200/essay.pdf". Leave docs empty when nothing answers it.
 Your questions and results stay on this Mac. Only totals print unless you pass --show.
 """
 import argparse

@@ -30,7 +30,7 @@ QUESTION = re.compile(r"^\s*(?:who|what|when|why|how|which|does|do|did|is|are|ca
                       r"explain|summari[sz]e|list)\b", re.I)
 
 # With only these and a date or file type, a search is for any such file.
-ANY = re.compile(r"\b(?:documents?|files?|notes?|(?:any|every|some)?things?|stuff|modified|edited|changed|saved|recent|new)\b", re.I)
+ANY = re.compile(r"\b(?:all|s|documents?|files?|notes?|(?:any|every|some)?things?|stuff|modified|edited|changed|saved|recent|new)\b", re.I)
 
 Query = namedtuple("Query", "text words terms kinds period corrected subject")
 
@@ -206,10 +206,12 @@ WEIGHTS = dict(best=1.0, spread=0.25, named=0.4, whole=0.6, titled=0.15, kind=0.
 
 def close(query, features):
     """False when a document is only the nearest thing, not a likely match. Set with private questions."""
+    likely = bool(features["named"] >= 0.5 or features["covered"] >= 0.8 or
+                  features["nearest"] + 0.15 * features["covered"] >= 0.44)
     if not query.subject and (query.period or query.kinds):
-        return (not query.period or features["period"] >= 1) and (not query.kinds or features["kind"] > 0)
-    return bool(features["named"] >= 0.5 or features["covered"] >= 0.8 or
-                features["nearest"] + 0.15 * features["covered"] >= 0.44)
+        # "Lecture" can mean slides or a file with that name.
+        return (not query.period or features["period"] >= 1) and (not query.kinds or features["kind"] > 0 or likely)
+    return likely
 
 
 def combine(features):

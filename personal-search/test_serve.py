@@ -74,11 +74,16 @@ class Serve(unittest.TestCase):
 
     def test_unrelated_searches_say_so(self):
         self.assertTrue(self.request("find", "zebra project deadline")["close"])
-        for text in ["garden.txt", "today", "files from today", "that thing I saved today", "notes from this month"]:
+        for text in ["garden.txt", "today", "files from today", "that thing I saved today", "notes from this month",
+                     "all files from this month", "this month's files"]:
             self.assertTrue(self.request("find", text)["close"], text)
         for text in ["fortnite from today", "files from january 2020", "web pages"]:
             self.assertFalse(self.request("find", text)["close"], text)
         self.assertEqual(self.request("find", "gardez club")["corrected"], {"gardez": "garden"})
+        (self.folder / "Lecture notes.txt").write_text("Photosynthesis turns light into sugar.")
+        self.run_tool("update", self.index)
+        self.assertTrue(self.request("find", "lecture notes")["close"])
+        self.assertTrue(self.request("find", "lecture notes from today")["close"])
         found = self.request("find", "fortnite tournament")
         self.assertFalse(found["close"])
         self.assertTrue(found["documents"])

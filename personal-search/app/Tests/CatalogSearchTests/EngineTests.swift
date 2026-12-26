@@ -33,6 +33,10 @@ for line in sys.stdin:
         if text == "brief": time.sleep(0.5)
         reply = dict(kind="documents", corrected={}, close=True, documents=[dict(
             place, name=text, type="pdf", why="text has lab", modified=1.5, more=[place], copies=[])])
+        if request["do"] == "copies":
+            names = open(here + "/copies").read().split()
+            reply = dict(kind="copies", groups=[dict(id="1", name="a", size=1, files=[
+                dict(path=n, name=n, folder="", modified=1.5, project=False) for n in names])] if len(names) > 1 else [])
         if request["do"] == "removable":
             reply = dict(kind="error", message="A file changed.") if "changed" in text else dict(kind="removable", paths=json.loads(text))
         if request["do"] == "ask":
@@ -204,6 +208,7 @@ struct EngineTests {
             if url.lastPathComponent == "locked" { throw CocoaError(.fileWriteNoPermission) }
             trashed.append(url.path)
         }
+        try Data().write(to: folder.appending(path: "copies"))
         await model.moveToTrash(["/d/a", "/d/changed"])
         #expect(trashed.isEmpty)
         #expect(model.moved == "A file changed.")
@@ -214,6 +219,35 @@ struct EngineTests {
         #expect(trashed == ["/d/a", "/d/b", "/d/c"])
         #expect(model.moved?.hasPrefix("Moved 1 document to the Trash, then stopped.") == true)
         #expect(!model.moving)
+        model.quit()
+    }
+
+    /// The last copy cannot be ticked, a refusal is shown, and a changed copy never locks the list.
+    @Test(.timeLimit(.minutes(1))) func ticksFollowTheCopies() async throws {
+        func write(_ names: String) throws { try Data(names.utf8).write(to: folder.appending(path: "copies")) }
+        let model = Model(setup: setup)
+        try write("a b c")
+        await model.findCopies()
+        let group = try #require(model.copies?.first)
+        #expect(model.chosen.isEmpty)
+        for file in group.files { model.choose(file, in: group, true) }
+        #expect(model.chosen == ["a", "b"])
+        #expect(group.files.map { model.stays($0, in: group) } == [false, false, true])
+
+        // The copy that stays was edited, so it left the group and every other one was ticked.
+        try write("a b")
+        await model.findCopies()
+        #expect(model.chosen.isEmpty)
+
+        try write("a changed c")
+        await model.findCopies()
+        let next = try #require(model.copies?.first)
+        model.choose(next.files[1], in: next, true)
+        await model.moveToTrash(model.chosen.sorted())
+        #expect(model.moved == "A file changed.")
+        #expect(model.chosen.isEmpty)
+        model.choose(next.files[0], in: next, true)
+        #expect(model.moved == nil)
         model.quit()
     }
 

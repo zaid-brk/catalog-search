@@ -23,7 +23,10 @@ final class Model {
     private(set) var skipped = [String]()
     private(set) var checked: Date?
 
-    private(set) var copies = [Copies]()
+    /// Nil until the first look.
+    private(set) var copies: [Copies]?
+    /// Paths ticked in the Copies window.
+    private(set) var chosen = Set<String>()
     private(set) var moving = false
     /// What happened the last time files were moved.
     private(set) var moved: String?
@@ -240,10 +243,26 @@ final class Model {
     func findCopies(first path: String? = nil) async {
         guard case .copies(let found) = await engine.request("copies") else { return }
         copies = found.filter { $0.files.contains { $0.path == path } } + found.filter { !$0.files.contains { $0.path == path } }
+        // Keep ticks that still make sense. A group with every copy ticked starts over.
+        chosen = found.reduce(into: []) { kept, group in
+            let paths = Set(group.files.map(\.path)), ticked = chosen.intersection(paths)
+            if ticked != paths { kept.formUnion(ticked) }
+        }
+    }
+
+    /// The one copy left unticked in its group, which cannot be ticked.
+    func stays(_ file: Copies.File, in group: Copies) -> Bool {
+        !chosen.contains(file.path) && group.files.allSatisfy { $0.path == file.path || chosen.contains($0.path) }
+    }
+
+    func choose(_ file: Copies.File, in group: Copies, _ on: Bool) {
+        moved = nil
+        if !on { chosen.remove(file.path) } else if !stays(file, in: group) { chosen.insert(file.path) }
     }
 
     func reviewCopies(first path: String? = nil) {
         moved = nil
+        chosen = []
         showCopies()
         Task { await findCopies(first: path) }
     }
@@ -252,7 +271,6 @@ final class Model {
     func moveToTrash(_ paths: [String]) async {
         guard !moving, let list = try? JSONEncoder().encode(paths) else { return }
         moving = true
-        defer { moving = false }
         switch await engine.request("removable", String(decoding: list, as: UTF8.self)) {
         case .removable(let checked) where Set(checked) == Set(paths):
             var count = 0
@@ -265,11 +283,14 @@ final class Model {
             } catch {
                 moved = "Moved \(counted(count)) to the Trash, then stopped. \(error.localizedDescription)"
             }
-            await update()
         case .failed(let text): moved = text
         default: moved = "The files could not be checked. Nothing was moved."
         }
+        // Start over after every attempt, so the result is what the window shows.
+        chosen = []
         await findCopies()
+        moving = false
+        await update()
     }
 
     // MARK: The index

@@ -147,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 480),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "Copies"
+        window.tabbingMode = .disallowed
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: CopiesView(model: model))
         window.center()
@@ -158,7 +159,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The app has a Dock icon only while one of its windows is open, so windows are easy to find again.
     private func present(_ window: NSWindow) {
         windows.insert(window)
-        window.tabbingMode = .disallowed
         // Without this macOS may open it on another Space, where nobody sees it.
         window.collectionBehavior.insert(.moveToActiveSpace)
         window.delegate = self

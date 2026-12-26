@@ -3,30 +3,29 @@ import SwiftUI
 /// Exact copies, and which of them to move to the Trash. Nothing starts selected.
 struct CopiesView: View {
     let model: Model
-    @State private var chosen = Set<String>()
     /// The files named in the open question. Only these can move.
-    @State private var asked = [String]()
+    @State private var asked = [Copies.File]()
     @State private var asking = false
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.copies.isEmpty {
-                Text("No exact copies").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            if model.copies?.isEmpty ?? true {
+                Text(model.copies == nil ? "Looking for copies" : "No exact copies").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Form { ForEach(model.copies) { group in Section(title(group)) { files(group) } } }
+                Form { ForEach(model.copies ?? []) { group in Section(title(group)) { files(group) } } }
                     .formStyle(.grouped)
             }
             Divider()
             HStack {
-                Text(chosen.isEmpty ? model.moved ?? "Select the copies you do not need." : "\(chosen.count) selected")
+                Text(model.moved ?? (model.chosen.isEmpty ? "Select the copies you do not need." : "\(model.chosen.count) selected"))
                     .foregroundStyle(.secondary)
                 Spacer()
                 if model.moving { ProgressView().controlSize(.small) }
                 Button("Move to Trash…") {
-                    asked = chosen.sorted()
+                    asked = (model.copies ?? []).flatMap(\.files).filter { model.chosen.contains($0.path) }
                     asking = true
                 }
-                .disabled(chosen.isEmpty || model.moving)
+                .disabled(model.chosen.isEmpty || model.moving)
             }
             .padding(14)
         }
@@ -34,13 +33,12 @@ struct CopiesView: View {
         .frame(minWidth: 520, minHeight: 320)
         // Attached to this window, so it cannot hide behind another app.
         .alert(asked.count == 1 ? "Move this file to the Trash?" : "Move \(asked.count) files to the Trash?", isPresented: $asking) {
-            Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
-            Button("Move to Trash", role: .destructive) { Task { await model.moveToTrash(asked) } }
+            Button("Cancel", role: .cancel) {}
+            Button("Move to Trash", role: .destructive) { Task { await model.moveToTrash(asked.map(\.path)) } }
         } message: {
-            Text(asked.map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: "\n"))
+            Text(asked.prefix(12).map { "\($0.folder)/\($0.name)" }.joined(separator: "\n")
+                 + (asked.count > 12 ? "\nand \(asked.count - 12) more" : ""))
         }
-        // Whatever left the list can no longer be selected.
-        .onChange(of: model.copies.flatMap(\.files).map(\.path)) { _, paths in chosen.formIntersection(paths) }
     }
 
     private func title(_ group: Copies) -> String {
@@ -49,11 +47,9 @@ struct CopiesView: View {
 
     private func files(_ group: Copies) -> some View {
         ForEach(group.files) { file in
-            let last = group.files.allSatisfy { $0.path == file.path || chosen.contains($0.path) }
+            let last = model.stays(file, in: group)
             HStack {
-                Toggle(isOn: Binding { chosen.contains(file.path) } set: { on in
-                    if on { chosen.insert(file.path) } else { chosen.remove(file.path) }
-                }) {
+                Toggle(isOn: Binding { model.chosen.contains(file.path) } set: { model.choose(file, in: group, $0) }) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(file.folder)/\(file.name)").lineLimit(2).truncationMode(.middle).help(file.path)
                         Text(detail(file, last)).font(.callout).foregroundStyle(.secondary)

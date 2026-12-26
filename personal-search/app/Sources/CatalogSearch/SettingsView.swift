@@ -33,11 +33,11 @@ struct SettingsView: View {
                 }
             }
             .disabled(model.work != nil)
-            if !model.copies.isEmpty {
+            if let copies = model.copies, !copies.isEmpty {
                 Section("Copies") {
                     HStack {
-                        Text(model.copies.count == 1 ? "1 document is saved more than once"
-                             : "\(model.copies.count) documents are saved more than once")
+                        Text(copies.count == 1 ? "1 document is saved more than once"
+                             : "\(copies.count) documents are saved more than once")
                         Spacer()
                         Button("Review copies") { model.reviewCopies() }
                     }

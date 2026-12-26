@@ -50,6 +50,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .fontWeight(.medium)
         .frame(minWidth: 520, minHeight: 360)
     }
 }

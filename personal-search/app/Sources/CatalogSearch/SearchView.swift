@@ -7,11 +7,11 @@ struct SearchView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 13) {
-                Image(systemName: "magnifyingglass").font(Style.font(19, .medium)).foregroundStyle(Style.quiet)
+                Image(systemName: "magnifyingglass").font(Style.font(19, .semibold)).foregroundStyle(Style.quiet)
                     .accessibilityHidden(true)
-                TextField("Describe a document or ask about one", text: $model.text)
+                TextField(prompt, text: $model.text)
                     .textFieldStyle(.plain)
-                    .font(Style.font(23))
+                    .font(Style.font(24))
                     .foregroundStyle(Style.ink)
                     .focused($focused)
             }
@@ -21,8 +21,7 @@ struct SearchView: View {
                 Rectangle().fill(Style.rule).frame(height: 1)
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            Rectangle().fill(Style.rule).frame(height: 1)
-            Footer(model: model)
+            Footer(model: model).environment(\.colorScheme, .dark).background(Style.strip)
         }
         .tint(Style.ink)
         .background(Style.tint)
@@ -33,6 +32,8 @@ struct SearchView: View {
             DispatchQueue.main.async { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil) }
         }
     }
+
+    private var prompt: String { model.status.map { "Search \(counted($0.documents))" } ?? "Search your documents" }
 
     @ViewBuilder private var content: some View {
         if !model.ready {
@@ -147,7 +148,7 @@ struct Listing: View {
             HStack(spacing: 11) {
                 FileIcon(path: place.path, size: 32)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(place.name).font(Style.font(13.5, .medium)).foregroundStyle(Style.ink)
+                    Text(place.name).font(Style.font(13.5, .semibold)).foregroundStyle(Style.ink)
                         .truncationMode(.middle)
                     Text(detail).font(Style.font(12)).foregroundStyle(Style.quiet).truncationMode(.head)
                 }
@@ -212,9 +213,9 @@ struct DocumentPage: View {
             HStack(alignment: .top, spacing: 20) {
                 if place.page != nil { PagePicture(place: place, count: $count, open: open) }
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(place.name).font(Style.font(18, .semibold)).foregroundStyle(Style.ink)
+                    Text(place.name).font(Style.font(19, .bold)).foregroundStyle(Style.ink)
                         .lineLimit(3).textSelection(.enabled)
-                    Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 7) {
+                    Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 7) {
                         fact("Found on", count.map { "\(place.location) of \($0)" } ?? place.location)
                         fact("Folder", place.folder)
                         fact("Modified", Date(timeIntervalSince1970: document.modified).formatted(date: .long, time: .omitted))
@@ -292,7 +293,7 @@ struct AnswerPage: View {
             ForEach(entries) { entry in
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(entry.lines, id: \.self) { line in
-                        Text(line).font(Style.font(17, .semibold)).foregroundStyle(Style.ink)
+                        Text(line).font(Style.font(17, .bold)).foregroundStyle(Style.ink)
                             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     }
                     quote(entry.place)
@@ -300,7 +301,7 @@ struct AnswerPage: View {
             }
             if !answer.conflicts.isEmpty {
                 Label("Your documents disagree. Check these too.", systemImage: "exclamationmark.triangle")
-                    .font(Style.font(14, .semibold)).foregroundStyle(Style.ink)
+                    .font(Style.font(14, .bold)).foregroundStyle(Style.ink)
                 ForEach(answer.conflicts) { quote($0) }
             }
         }
@@ -319,7 +320,7 @@ struct PassagesPage: View {
     var body: some View {
         Sheet {
             VStack(alignment: .leading, spacing: 4) {
-                Text(passages.status).font(Style.font(17, .semibold)).foregroundStyle(Style.ink)
+                Text(passages.status).font(Style.font(17, .bold)).foregroundStyle(Style.ink)
                 if !passages.passages.isEmpty {
                     Text("These are the closest passages.").font(Style.font(13)).foregroundStyle(Style.quiet)
                 }
@@ -355,7 +356,10 @@ struct Footer: View {
                 HStack(spacing: 7) {
                     Image(systemName: "folder")
                     Text("Folders").foregroundStyle(Style.ink)
-                    if let note { Text(note).lineLimit(1).truncationMode(.middle) }
+                    if let note {
+                        Text(note).foregroundStyle(Style.amber)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
                 }
             }
             .buttonStyle(Pill()).help("Folders and settings").accessibilityLabel("Folders and settings. \(note ?? "")")

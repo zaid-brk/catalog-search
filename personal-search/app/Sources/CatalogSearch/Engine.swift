@@ -1,0 +1,146 @@
+import Foundation
+
+/// Where the search tool and the index live on this Mac.
+struct Setup {
+    let python, tool, index: URL
+
+    static let shared: Setup = {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let environment = ProcessInfo.processInfo.environment
+        let repository = URL(fileURLWithPath: info["CatalogRepository"] as? String ?? environment["CATALOG_REPOSITORY"] ?? "/")
+        let python = info["CatalogPython"] as? String ?? environment["CATALOG_PYTHON"] ?? ""
+        let support = environment["CATALOG_DATA"].map { URL(fileURLWithPath: $0) }
+            ?? URL.applicationSupportDirectory.appending(path: "Catalog Search")
+        return Setup(python: URL(fileURLWithPath: python),
+                     tool: repository.appending(path: "personal-search/search.py"),
+                     index: support.appending(path: "index"))
+    }()
+
+    var ready: Bool { FileManager.default.fileExists(atPath: index.appending(path: "state.json").path) }
+
+    /// The search tool never needs the network, so macOS denies it.
+    func process(_ arguments: [String]) -> Process {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+        process.arguments = ["-p", "(version 1)(allow default)(deny network*)", python.path, tool.path] + arguments
+        process.currentDirectoryURL = URL(fileURLWithPath: "/")
+        return process
+    }
+
+    /// Run one index command. Returns its messages, or throws the last one when it fails.
+    @MainActor func run(_ arguments: [String], started: (Process) -> Void) async throws -> [String] {
+        let process = process(arguments)
+        let output = Pipe()
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        started(process)
+        let reader = output.fileHandleForReading
+        let data = await Task.detached { reader.readDataToEndOfFile() }.value
+        await Task.detached { process.waitUntilExit() }.value
+        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+        if process.terminationStatus != 0 { throw Failure(message: Failure.clean(lines.last)) }
+        return lines
+    }
+}
+
+struct Failure: Error {
+    let message: String
+
+    static func clean(_ line: String?) -> String {
+        let prefix = "Personal search: "
+        guard let line, line.hasPrefix(prefix) else { return "The search tool stopped. Try again." }
+        return String(line.dropFirst(prefix.count))
+    }
+}
+
+/// One warm search process. It starts when needed and again after a crash.
+@MainActor
+final class Engine {
+    private let setup: Setup
+    private var process: Process?
+    private var input: FileHandle?
+    private var run = 0
+    private var last = 0
+    private var buffer = Data()
+    private var errors = Data()
+    private var waiting = [Int: CheckedContinuation<Reply, Never>]()
+
+    init(setup: Setup) { self.setup = setup }
+
+    func request(_ action: String, _ text: String = "") async -> Reply {
+        if process?.isRunning != true {
+            do { try start() } catch { return .failed("The search tool is missing. Build the app again.") }
+        }
+        last += 1
+        let id = last
+        guard let line = try? JSONSerialization.data(withJSONObject: ["id": id, "do": action, "text": text]) else {
+            return .failed("That search could not be read.")
+        }
+        return await withCheckedContinuation { continuation in
+            waiting[id] = continuation
+            do { try input?.write(contentsOf: line + Data("\n".utf8)) } catch { finish(run) }
+        }
+    }
+
+    /// Stops the request being worked on. The process stays ready.
+    func cancel() { process?.interrupt() }
+
+    func stop() {
+        try? input?.close()
+        process = nil
+    }
+
+    private func start() throws {
+        let process = setup.process(["serve", setup.index.path])
+        let (input, output, errors) = (Pipe(), Pipe(), Pipe())
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = errors
+        // Writing to a process that just died must not end the app.
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        run += 1
+        let current = run
+        buffer = Data()
+        self.errors = Data()
+        output.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            if data.isEmpty { handle.readabilityHandler = nil }
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                if data.isEmpty { self.finish(current) } else { self.receive(data, current) }
+            } }
+        }
+        errors.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            if data.isEmpty { handle.readabilityHandler = nil }
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                if self.run == current { self.errors = (self.errors + data).suffix(4000) }
+            } }
+        }
+        try process.run()
+        self.process = process
+        self.input = input.fileHandleForWriting
+    }
+
+    private func receive(_ data: Data, _ current: Int) {
+        guard current == run else { return }
+        buffer += data
+        while let end = buffer.firstIndex(of: 10) {
+            let (id, reply) = Reply.read(buffer[buffer.startIndex..<end])
+            buffer = Data(buffer[(end + 1)...])
+            if let id { waiting.removeValue(forKey: id)?.resume(returning: reply) }
+        }
+    }
+
+    private func finish(_ current: Int) {
+        guard current == run else { return }
+        run += 1
+        let line = String(decoding: errors, as: UTF8.self).split(separator: "\n").last.map(String.init)
+        let stopped = waiting
+        waiting = [:]
+        process = nil
+        input = nil
+        stopped.values.forEach { $0.resume(returning: .failed(Failure.clean(line))) }
+    }
+}

@@ -61,6 +61,8 @@ class Serve(unittest.TestCase):
         first = found["documents"][0]
         self.assertEqual((first["name"], first["type"], first["location"]), ("zebra.txt", "txt", "line 1"))
         self.assertIn(["deadline", True], first["text"])
+        self.assertEqual(self.request("open", first["target"]),
+                         dict(kind="open", path=str(self.folder / "zebra.txt"), page=None, id=self.number))
         self.assertEqual("".join(part for part, _ in first["text"]), (self.folder / "zebra.txt").read_text())
         self.assertEqual(self.request("dance")["message"], "Unknown request.")
         self.assertEqual(self.request("open", "hit-none")["kind"], "error")
@@ -104,12 +106,13 @@ class Serve(unittest.TestCase):
         json.dumps(reply)
         self.assertEqual(reply["lines"], [dict(text="The zebra project deadline is June 3.", source=0)])
         self.assertEqual([s["name"] for s in reply["sources"] + reply["conflicts"]], ["zebra.txt", "old.txt"])
-        self.assertIn("June 3", reply["sources"][0]["text"][0][0])
+        self.assertIn(["June 3", True], reply["sources"][0]["text"])
         self.assertEqual((declined["kind"], bool(declined["passages"])), ("passages", True))
 
     def test_marked(self):
-        self.assertEqual(serve.marked("Two labs, one lab.", {"lab"}),
-                         [["Two ", False], ["labs", True], [", one ", False], ["lab", True], [".", False]])
+        self.assertEqual(serve.marked("Two labs, one lab report.", {"lab", "report"}),
+                         [["Two ", False], ["labs", True], [", one ", False], ["lab report", True], [".", False]])
+        self.assertEqual(serve.marked("lab", {"lab"}), [["lab", True]])
 
 
 if __name__ == "__main__":

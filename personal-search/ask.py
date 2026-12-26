@@ -207,6 +207,9 @@ def missing(words, around):
 
 def lines(text):
     """Read "A sentence. [2]" lines. Yields (sentence, passage number or None)."""
+    # Sometimes the model puts the number first, with several answers on one line.
+    text = re.sub(r"(?m)^\s*\[\d+\] .*", lambda line: re.sub(
+        r"\s*\[(\d+)\]\s+([^\[\n]+)", lambda m: f"{m[2].strip()} [{m[1]}]\n", line[0]), text)
     for line in text.splitlines():
         numbers = re.findall(r"\[(\d+)", line)
         line = re.sub(r"\s*\[\d+(?:\s*,\s*\d+)*\]|(?<=[.!?])\s+\d+\s*$", "", line)

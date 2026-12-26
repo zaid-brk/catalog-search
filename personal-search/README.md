@@ -37,7 +37,30 @@ To use the commands from any directory, add this to `~/.zshrc` with your own pat
 docs() { ~/catalog-search/.venv-semantic/bin/python ~/catalog-search/personal-search/search.py "$@"; }
 ```
 
-## Use it
+## Mac app
+
+After the setup above, build the app and open it. It uses this clone, so keep the clone where it is.
+
+```sh
+personal-search/app/build-app.sh
+open "personal-search/app/.build/Catalog Search.app"
+```
+
+Choose the folders to search. Then press Shift + Command + Space in any app and type what you remember.
+
+| Press | To |
+| --- | --- |
+| Return | Open the document. PDFs open on the matching page. |
+| Command + Return | Ask, with the quote behind each line |
+| Option + Return | Show the file in Finder |
+| Up and Down | Move through the results |
+| Escape | Go back, cancel an answer or close |
+
+The app checks for changed files every five minutes and when you open it. Add or remove folders, see skipped files and change the shortcut from the folder button. Your files are only read. The search process has no network access.
+
+The index is in `~/Library/Application Support/Catalog Search`. macOS may ask once for access to the folders you chose, and to the folder that holds this clone.
+
+## Use the terminal
 
 Build an index from folders you choose. Keep the index outside those folders.
 

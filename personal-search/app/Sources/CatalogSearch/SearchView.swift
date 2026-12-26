@@ -1,0 +1,377 @@
+import SwiftUI
+
+struct SearchView: View {
+    @Bindable var model: Model
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 13) {
+                Image(systemName: "magnifyingglass").font(Style.font(19, .medium)).foregroundStyle(Style.quiet)
+                    .accessibilityHidden(true)
+                TextField("Describe a document or ask about one", text: $model.text)
+                    .textFieldStyle(.plain)
+                    .font(Style.font(23))
+                    .foregroundStyle(Style.ink)
+                    .focused($focused)
+            }
+            .padding(.horizontal, 24)
+            .frame(height: 68)
+            if !model.compact {
+                Rectangle().fill(Style.rule).frame(height: 1)
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            Rectangle().fill(Style.rule).frame(height: 1)
+            Footer(model: model)
+        }
+        .tint(Style.ink)
+        .background(Style.tint)
+        .overlay(RoundedRectangle(cornerRadius: Style.radius).strokeBorder(Style.rule))
+        .onChange(of: model.openings, initial: true) {
+            focused = true
+            // Typing replaces the last search.
+            DispatchQueue.main.async { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil) }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if !model.ready {
+            Empty(text: model.work ?? model.problem ?? "Nothing to search yet") {
+                if model.work == nil { Button("Choose folders", action: model.choose).controlSize(.large) }
+            }
+        } else if let message = model.message {
+            Empty(text: message)
+        } else if case .documents = model.page, model.found.isEmpty {
+            Empty(text: model.searched == model.query ? "No matching documents" : "")
+        } else {
+            HStack(spacing: 0) {
+                Listing(model: model).frame(width: 318)
+                Rectangle().fill(Style.rule).frame(width: 1)
+                sheet.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    @ViewBuilder private var sheet: some View {
+        switch model.page {
+        case .documents:
+            if let document = model.document {
+                DocumentPage(document: document, open: { model.open($0) }).id(document.id)
+            }
+        case .thinking:
+            VStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text("Reading your documents").foregroundStyle(Style.quiet)
+            }
+        case .answer(let answer):
+            AnswerPage(answer: answer, selection: model.selection, open: { model.open($0) })
+        case .passages(let passages):
+            PassagesPage(passages: passages, selection: model.selection, open: { model.open($0) })
+        }
+    }
+}
+
+struct Empty<Action: View>: View {
+    let text: String
+    @ViewBuilder var action: Action
+
+    init(text: String, @ViewBuilder action: () -> Action = { EmptyView() }) {
+        self.text = text
+        self.action = action()
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(text).foregroundStyle(Style.quiet).multilineTextAlignment(.center)
+            action
+        }
+        .font(Style.font(14))
+        .padding(40)
+    }
+}
+
+// MARK: The list
+
+struct Listing: View {
+    let model: Model
+
+    var body: some View {
+        ScrollViewReader { scroller in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    if !model.corrected.isEmpty, case .documents = model.page {
+                        Text("Also tried " + model.corrected.sorted { $0.key < $1.key }.map(\.value).joined(separator: ", "))
+                            .font(Style.font(12)).foregroundStyle(Style.quiet)
+                            .padding(.horizontal, 12).padding(.vertical, 5)
+                    }
+                    rows
+                }
+                .padding(10)
+            }
+            .id(isAnswer)
+            .onChange(of: model.selection) { _, new in
+                if let new { scroller.scrollTo(new) }
+            }
+        }
+    }
+
+    /// Answers and searches can list the same passage with different details.
+    private var isAnswer: Bool {
+        switch model.page {
+        case .documents, .thinking: false
+        case .answer, .passages: true
+        }
+    }
+
+    @ViewBuilder private var rows: some View {
+        switch model.page {
+        case .documents, .thinking:
+            ForEach(model.found) { document in
+                row(document.best, short(document.best.folder), day(document.modified))
+            }
+        case .answer(let answer):
+            ForEach(Model.unique(answer.sources + answer.conflicts)) { row($0, short($0.folder), $0.location) }
+        case .passages(let passages):
+            ForEach(passages.passages) { row($0, short($0.folder), $0.location) }
+        }
+    }
+
+    private func row(_ place: Place, _ detail: String, _ side: String) -> some View {
+        let chosen = model.selection == place.id
+        return Button { model.selection = place.id } label: {
+            HStack(spacing: 11) {
+                FileIcon(path: place.path, size: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(place.name).font(Style.font(13.5, .medium)).foregroundStyle(Style.ink)
+                        .truncationMode(.middle)
+                    Text(detail).font(Style.font(12)).foregroundStyle(Style.quiet).truncationMode(.head)
+                }
+                Spacer(minLength: 4)
+                Text(side).font(Style.font(12)).foregroundStyle(Style.quiet).fixedSize()
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 11)
+            .frame(height: 50)
+            .background(chosen ? Style.chosen : .clear, in: RoundedRectangle(cornerRadius: 11))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .simultaneousGesture(TapGesture(count: 2).onEnded { model.open(place.id) })
+        .accessibilityLabel("\(place.name), \(detail), \(side)")
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .id(place.id)
+    }
+
+    private func short(_ folder: String) -> String {
+        folder.split(separator: "/").suffix(2).joined(separator: " / ")
+    }
+
+    private func day(_ time: Double) -> String {
+        let date = Date(timeIntervalSince1970: time)
+        let thisYear = Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
+        return date.formatted(thisYear ? .dateTime.month(.abbreviated).day() : .dateTime.month(.abbreviated).year())
+    }
+}
+
+// MARK: The page
+
+struct Sheet<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) { content }
+                .padding(24)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+struct DocumentPage: View {
+    let document: Document
+    let open: (String) -> Void
+    @State private var count: Int?
+
+    private var place: Place { document.best }
+
+    /// The matched words, or the reason when none of the words are in the text.
+    private var matched: String {
+        var seen = Set<String>()
+        let words = ([place] + document.more).flatMap(\.text).filter(\.matched).map { $0.text.lowercased() }
+            .filter { seen.insert($0).inserted }
+        return words.isEmpty ? document.why : words.prefix(8).joined(separator: ", ")
+    }
+
+    var body: some View {
+        Sheet {
+            HStack(alignment: .top, spacing: 20) {
+                if place.page != nil { PagePicture(place: place, count: $count, open: open) }
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(place.name).font(Style.font(18, .semibold)).foregroundStyle(Style.ink)
+                        .lineLimit(3).textSelection(.enabled)
+                    Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 7) {
+                        fact("Found on", count.map { "\(place.location) of \($0)" } ?? place.location)
+                        fact("Folder", place.folder)
+                        fact("Modified", Date(timeIntervalSince1970: document.modified).formatted(date: .long, time: .omitted))
+                        fact("Matched", matched)
+                        ForEach(document.copies) { fact($0.exact ? "Same file" : "Similar", "\($0.folder)/\($0.name)") }
+                    }
+                }
+            }
+            Rectangle().fill(Style.rule).frame(height: 1)
+            Marked(pieces: place.text)
+            ForEach(document.more) { Quotation(place: $0, name: nil, open: open) }
+        }
+    }
+
+    private func fact(_ label: String, _ value: String) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(Style.quiet).fixedSize()
+            Text(value).foregroundStyle(Style.ink).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(Style.font(12.5))
+    }
+}
+
+/// Words from a document on a raised panel. Clicking the source opens it there.
+struct Quotation: View {
+    let place: Place
+    let name: String?
+    var chosen = false
+    let open: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Marked(pieces: place.text, size: 14)
+            Button { open(place.target) } label: {
+                HStack(spacing: 6) {
+                    if let name {
+                        FileIcon(path: place.path, size: 16)
+                        Text(name).lineLimit(1).truncationMode(.middle)
+                    }
+                    Text(place.location + (place.ocr ? ", scanned" : "")).foregroundStyle(Style.quiet).fixedSize()
+                }
+                .font(Style.font(12)).foregroundStyle(Style.ink)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Open here")
+            .accessibilityLabel("Open \(place.name) at \(place.location)")
+        }
+        .padding(14)
+        .background(Style.raised, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(chosen ? Style.quiet.opacity(0.6) : Style.rule))
+    }
+}
+
+struct AnswerPage: View {
+    let answer: Answer
+    let selection: String?
+    let open: (String) -> Void
+
+    /// Each source once, under the lines that use it.
+    private struct Entry: Identifiable { let id: Int; let lines: [String]; let place: Place }
+
+    private var entries: [Entry] {
+        var order = [Int](), lines = [Int: [String]]()
+        for line in answer.lines where answer.sources.indices.contains(line.source) {
+            if lines[line.source] == nil { order.append(line.source) }
+            lines[line.source, default: []].append(line.text)
+        }
+        return order.map { Entry(id: $0, lines: lines[$0] ?? [], place: answer.sources[$0]) }
+    }
+
+    var body: some View {
+        Sheet {
+            ForEach(entries) { entry in
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(entry.lines, id: \.self) { line in
+                        Text(line).font(Style.font(17, .semibold)).foregroundStyle(Style.ink)
+                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }
+                    quote(entry.place)
+                }
+            }
+            if !answer.conflicts.isEmpty {
+                Label("Your documents disagree. Check these too.", systemImage: "exclamationmark.triangle")
+                    .font(Style.font(14, .semibold)).foregroundStyle(Style.ink)
+                ForEach(answer.conflicts) { quote($0) }
+            }
+        }
+    }
+
+    private func quote(_ place: Place) -> some View {
+        Quotation(place: place, name: place.name, chosen: selection == place.id, open: open)
+    }
+}
+
+struct PassagesPage: View {
+    let passages: Passages
+    let selection: String?
+    let open: (String) -> Void
+
+    var body: some View {
+        Sheet {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(passages.status).font(Style.font(17, .semibold)).foregroundStyle(Style.ink)
+                if !passages.passages.isEmpty {
+                    Text("These are the closest passages.").font(Style.font(13)).foregroundStyle(Style.quiet)
+                }
+            }
+            ForEach(passages.passages) { Quotation(place: $0, name: $0.name, chosen: selection == $0.id, open: open) }
+        }
+    }
+}
+
+// MARK: The footer
+
+struct Footer: View {
+    let model: Model
+
+    var body: some View {
+        HStack(spacing: 18) {
+            Button(action: model.showSettings) {
+                HStack(spacing: 7) {
+                    Image(systemName: "folder")
+                    Text(note).lineLimit(1).truncationMode(.middle)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help("Folders and settings").accessibilityLabel("Folders and settings. \(note)")
+            Spacer()
+            if case .documents = model.page {} else { key("Back", ["esc"], model.back) }
+            if model.ready, !model.query.isEmpty { key("Ask", ["⌘", "↩"], model.ask) }
+            if model.selection != nil, !model.rows.isEmpty {
+                key("Show in Finder", ["⌥", "↩"], model.reveal)
+                key("Open", ["↩"]) { model.open() }
+            }
+        }
+        .font(Style.font(12.5))
+        .foregroundStyle(Style.quiet)
+        .padding(.leading, 24).padding(.trailing, 18)
+        .frame(height: 46)
+    }
+
+    private var note: String {
+        if !model.ready { return "Folders" }
+        if let text = model.work ?? model.problem { return text }
+        return model.status.map { counted($0.documents) } ?? ""
+    }
+
+    private func key(_ name: String, _ keys: [String], _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(name).foregroundStyle(Style.ink).padding(.trailing, 3)
+                ForEach(keys, id: \.self) { key in
+                    Text(key).font(Style.font(11)).frame(minWidth: 20, minHeight: 20)
+                        .padding(.horizontal, key.count > 1 ? 5 : 0)
+                        .background(Style.key, in: RoundedRectangle(cornerRadius: 5))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+    }
+}

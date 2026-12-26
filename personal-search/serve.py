@@ -7,11 +7,12 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import signal
-import subprocess
 import sys
 
 import ask
+import grounding
 import lexical
 import search
 import snapshots as store
@@ -22,16 +23,24 @@ def marked(text, terms):
     parts, end = [], 0
     for word in lexical.WORD.finditer(text):
         if lexical.stem(word[0].lower()) in terms:
-            parts += [[text[end:word.start()], False], [word[0], True]]
+            if parts and not text[end:word.start()].strip():
+                parts[-1][0] += text[end:word.end()]
+            else:
+                parts += [[text[end:word.start()], False], [word[0], True]]
             end = word.end()
     return [part for part in parts + [[text[end:], False]] if part[0]]
 
 
 def place(session, row, terms=()):
     path = Path(session.meta["documents"][row["document"]]["path"])
+    text = row["quote"] if "quote" in row else row["text"]
+    if path.suffix.lower() == ".md":
+        text = re.sub(r"(?m)^\s*#+\s+", "", text)
+    # A quote behind an answer is shown whole. A match in a long passage is cut to fit.
+    text = search.excerpt(text, terms, *([len(text)] if "quote" in row else []))
     return dict(target=search.token_for(row["id"]), path=str(path), name=search.printable(path.name),
                 folder=search.home(path.parent), location=row["location"], ocr=row["method"] == "ocr",
-                text=marked(search.excerpt(row["quote"] if "quote" in row else row["text"], terms), terms))
+                text=marked(text, terms))
 
 
 def documents(session, text):
@@ -53,9 +62,11 @@ def answer(session, text):
     except (OSError, ValueError, RuntimeError) as error:
         result = dict(claims=[], status=str(error) if type(error) is ValueError else "Ask is unavailable.")
     if result["claims"]:
+        said = [grounding.terms(" ".join(line for line, number in result["claims"] if number == i))
+                for i in range(len(result["citations"]))]
         return dict(kind="answer", lines=[dict(text=search.printable(line), source=number)
                                           for line, number in result["claims"]],
-                    sources=[place(session, item) for item in result["citations"]],
+                    sources=[place(session, *pair) for pair in zip(result["citations"], said)],
                     conflicts=[place(session, item) for item in result["conflicts"]])
     query, hits = session.search(text, limit=4, per_document=2)
     return dict(kind="passages", status=result["status"],
@@ -82,10 +93,10 @@ def respond(session, request):
     if action == "status":
         return status(session)
     if action == "open":
-        session.resolve(text)
-        subprocess.Popen([sys.executable, search.__file__, "open", str(session.directory), text],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-        return dict(kind="opened")
+        # Permission and revision are checked here. The app opens the file.
+        path, row = session.resolve(text)
+        page = row["location"].split()[1] if path.suffix.lower() == ".pdf" else None
+        return dict(kind="open", path=str(path), page=page)
     raise ValueError("Unknown request.")
 
 

@@ -9,6 +9,7 @@ final class Model {
     private(set) var page = Page.documents
     private(set) var found = [Document]()
     private(set) var corrected = [String: String]()
+    private(set) var closeMatch = true
     private(set) var searched = ""
     var selection: String?
     private(set) var message: String?
@@ -16,6 +17,8 @@ final class Model {
     private(set) var status: Status?
     private(set) var ready: Bool
     private(set) var work: String?
+    /// A background check is running. It never blocks adding or removing.
+    private(set) var checking = false
     private(set) var problem: String?
     private(set) var skipped = [String]()
     private(set) var checked: Date?
@@ -101,14 +104,14 @@ final class Model {
                 let wanted = query
                 stale = false
                 if wanted.isEmpty {
-                    show(Documents(corrected: [:], documents: []), for: wanted)
+                    show(Documents(corrected: [:], close: true, documents: []), for: wanted)
                     break
                 }
                 switch await engine.request("find", wanted) {
                 case .documents(let result): show(result, for: wanted)
                 case .cancelled: continue
                 case .failed(let text):
-                    show(Documents(corrected: [:], documents: []), for: wanted)
+                    show(Documents(corrected: [:], close: true, documents: []), for: wanted)
                     if wanted == query { message = text }
                 default: searched = wanted
                 }
@@ -125,6 +128,7 @@ final class Model {
             !removing.contains { document.best.path == $0 || document.best.path.hasPrefix($0 + "/") }
         }
         corrected = result.corrected
+        closeMatch = result.close
         guard case .documents = page else { return }
         // Keep the selected document when an index update repeats the same search.
         if document == nil || shown != wanted { selection = found.first?.id }
@@ -260,6 +264,7 @@ final class Model {
     private func execute(_ label: String?, _ arguments: [String]) async {
         if label == nil, interrupted { return }
         if label != nil { work = label }
+        checking = label == nil
         // A background check must not wipe an error from something the user did.
         if label != nil || !keepProblem { problem = nil }
         do {
@@ -269,11 +274,12 @@ final class Model {
             }
             checked = .now
         } catch let failure as Failure {
-            if label != nil || !interrupted { problem = failure.message }
+            if label != nil || !(interrupted || keepProblem) { problem = failure.message }
         } catch {
             problem = "The search tool did not start. Try again."
         }
         running = nil
+        checking = false
         if label != nil {
             work = nil
             keepProblem = problem != nil
@@ -287,9 +293,16 @@ final class Model {
         }
     }
 
-    func update(_ label: String? = nil) async {
+    /// "Check now" also clears the last error.
+    func check() async {
+        keepProblem = false
+        problem = nil
+        await update()
+    }
+
+    func update() async {
         guard ready else { return }
-        await tool(label, ["update", setup.index.path])
+        await tool(nil, ["update", setup.index.path])
     }
 
     func add(_ urls: [URL]) async {

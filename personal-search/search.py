@@ -452,6 +452,8 @@ def show_documents(directory, query, found, commands=True):
     show_query(query)
     if not found:
         print("No matches.")
+    elif not any(discover.close(item["features"]) for item in found):
+        print("No close match. These are the nearest:")
     for number, item in enumerate(found, 1):
         doc, row = item["info"], item["passages"][0]
         path = Path(doc["path"])

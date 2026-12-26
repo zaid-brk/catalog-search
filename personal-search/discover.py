@@ -175,7 +175,8 @@ class Catalog:
                 spread[np.unique(self.owner[rows])] += weight
         spread /= total or 1
         named, titled = self.naming(query, self.names), self.naming(query, self.titles)
-        return passage, dict(best=best, spread=spread, named=named, whole=named > 0.99, titled=titled,
+        return passage, dict(best=best, spread=spread, nearest=self.per_document(similarity, -1),
+                             covered=self.per_document(coverage), named=named, whole=named > 0.99, titled=titled,
                              kind=np.array([self.matches_kind(doc, query.kinds) for doc in self.info]),
                              period=np.array([self.matches_period(doc, query.period) for doc in self.info]))
 
@@ -194,6 +195,12 @@ class Catalog:
 
 
 WEIGHTS = dict(best=1.0, spread=0.25, named=0.4, whole=0.6, titled=0.15, kind=0.12, period=0.35)
+
+
+def close(features):
+    """False when a document is only the nearest thing, not a likely match. Set with private questions."""
+    return bool(features["named"] >= 0.5 or features["covered"] >= 0.8 or
+                features["nearest"] + 0.15 * features["covered"] >= 0.44)
 
 
 def combine(features):

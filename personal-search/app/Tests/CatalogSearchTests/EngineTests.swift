@@ -31,7 +31,7 @@ for line in sys.stdin:
         if text == "crash": sys.exit("Personal search: Broken index.")
         if text == "slow": time.sleep(20)
         if text == "brief": time.sleep(0.5)
-        reply = dict(kind="documents", corrected={}, documents=[dict(
+        reply = dict(kind="documents", corrected={}, close=True, documents=[dict(
             place, name=text, type="pdf", why="text has lab", modified=1.5, more=[place], copies=[])])
         if request["do"] == "ask":
             reply = dict(kind="answer", lines=[dict(text="Yes", source=0)], sources=[place], conflicts=[])
@@ -172,7 +172,7 @@ struct EngineTests {
         #expect(model.problem == "This overlaps a source that is already selected.")
         await model.update()
         #expect(model.problem == "This overlaps a source that is already selected.")
-        await model.update("Checking")
+        await model.check()
         #expect(model.problem == nil)
         model.quit()
     }

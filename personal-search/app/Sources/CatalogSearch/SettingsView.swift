@@ -19,7 +19,7 @@ struct SettingsView: View {
                     }
                 }
                 HStack {
-                    if let work = model.work {
+                    if let work = model.work ?? (model.checking ? "Checking for changes" : nil) {
                         ProgressView().controlSize(.small)
                         Text(work).foregroundStyle(.secondary)
                     } else if let problem = model.problem {
@@ -28,7 +28,7 @@ struct SettingsView: View {
                         Text("Checked \(checked.formatted(date: .omitted, time: .shortened))").foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if model.ready { Button("Check now") { Task { await model.update("Checking") } } }
+                    if model.ready { Button("Check now") { Task { await model.check() } } }
                     Button("Add folder", action: model.choose)
                 }
             }

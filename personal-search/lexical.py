@@ -113,7 +113,7 @@ class Keywords:
         """Closest indexed word for a stem that appears nowhere, or None."""
         if len(term) < 4 or not term.isalpha() or term in self.vocabulary:
             return None
-        limit = 1 if len(term) < 6 else 2
+        limit = 1 if len(term) < 8 else 2
         best = None
         for word in self.vocabulary:
             if abs(len(word) - len(term)) > limit or word[0] != term[0] or not word.isalpha():

@@ -53,6 +53,8 @@ struct Document: Decodable, Hashable, Identifiable {
 
 struct Documents: Decodable {
     let corrected: [String: String]
+    /// False when the documents are only the nearest ones, not likely matches.
+    let close: Bool
     let documents: [Document]
 }
 

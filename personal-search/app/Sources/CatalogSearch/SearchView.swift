@@ -104,6 +104,11 @@ struct Listing: View {
                             .font(Style.font(12)).foregroundStyle(Style.quiet)
                             .padding(.horizontal, 12).padding(.vertical, 5)
                     }
+                    if !model.closeMatch, !model.found.isEmpty, case .documents = model.page {
+                        Text("No close match. These are the nearest.")
+                            .font(Style.font(12)).foregroundStyle(Style.quiet)
+                            .padding(.horizontal, 12).padding(.vertical, 5)
+                    }
                     rows
                 }
                 .padding(10)
@@ -326,6 +331,21 @@ struct PassagesPage: View {
 
 // MARK: The footer
 
+/// A button that looks like one, and lights up under the pointer.
+struct Pill: ButtonStyle {
+    @State private var over = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 10).frame(height: 28)
+            .background(Style.key, in: RoundedRectangle(cornerRadius: 7))
+            .brightness(configuration.isPressed ? -0.05 : over ? 0.08 : 0)
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Style.quiet.opacity(over ? 0.6 : 0.25)))
+            .contentShape(Rectangle())
+            .onHover { over = $0 }
+    }
+}
+
 struct Footer: View {
     let model: Model
 
@@ -334,11 +354,11 @@ struct Footer: View {
             Button(action: model.showSettings) {
                 HStack(spacing: 7) {
                     Image(systemName: "folder")
-                    Text(note).lineLimit(1).truncationMode(.middle)
+                    Text("Folders").foregroundStyle(Style.ink)
+                    if let note { Text(note).lineLimit(1).truncationMode(.middle) }
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).help("Folders and settings").accessibilityLabel("Folders and settings. \(note)")
+            .buttonStyle(Pill()).help("Folders and settings").accessibilityLabel("Folders and settings. \(note ?? "")")
             Spacer()
             if case .documents = model.page {} else { key("Back", ["esc"], model.back) }
             if model.ready, !model.query.isEmpty { key("Ask", ["⌘", "↩"], model.ask) }
@@ -349,14 +369,14 @@ struct Footer: View {
         }
         .font(Style.font(12.5))
         .foregroundStyle(Style.quiet)
-        .padding(.leading, 24).padding(.trailing, 18)
+        .padding(.horizontal, 18)
         .frame(height: 46)
     }
 
-    private var note: String {
-        if !model.ready { return "Folders" }
+    private var note: String? {
+        if !model.ready { return nil }
         if let text = model.work ?? model.problem { return text }
-        return model.status.map { counted($0.documents) } ?? ""
+        return model.status.map { counted($0.documents) }
     }
 
     private func key(_ name: String, _ keys: [String], _ action: @escaping () -> Void) -> some View {

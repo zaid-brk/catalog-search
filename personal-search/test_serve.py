@@ -72,6 +72,14 @@ class Serve(unittest.TestCase):
             self.assertEqual(json.loads(self.process.stdout.readline())["kind"], "error")
         self.assertEqual(self.request("find", "garden")["documents"][0]["name"], "garden.txt")
 
+    def test_unrelated_searches_say_so(self):
+        self.assertTrue(self.request("find", "zebra project deadline")["close"])
+        self.assertTrue(self.request("find", "garden.txt")["close"])
+        self.assertEqual(self.request("find", "gardez club")["corrected"], {"gardez": "garden"})
+        found = self.request("find", "fortnite tournament")
+        self.assertFalse(found["close"])
+        self.assertTrue(found["documents"])
+
     def test_sources_change_while_serving(self):
         other = self.root / "trips"
         other.mkdir()

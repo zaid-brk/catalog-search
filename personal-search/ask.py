@@ -145,8 +145,8 @@ def surrounded(session, chosen):
 
 
 def passage(session, row, text, group):
-    name = Path(session.meta["documents"][row["document"]]["name"]).name
-    return dict(document=row["document"], text=text, context=row["context"], file=name, group=group)
+    name = session.meta["documents"][row["document"]]["name"]
+    return dict(document=row["document"], text=text, context=row["context"], name=name, group=group)
 
 
 def outline(session, question, **filters):
@@ -222,7 +222,7 @@ def answer(session, question, generate_answer=None, **filters):
     offered = [item for item in passages if not item["suspicious"]]
     while offered:
         result = generate_answer(dict(question=question, passages=[
-            dict(id=i, source=item["file"], text=item["text"]) for i, item in enumerate(offered, 1)]))
+            dict(id=i, source=Path(item["name"]).name, text=item["text"]) for i, item in enumerate(offered, 1)]))
         if not isinstance(result, dict) or result.get("error") != "length":
             break
         offered = offered[:len(offered) * 2 // 3]

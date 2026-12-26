@@ -21,6 +21,8 @@ NEGATIVE = re.compile(r"\b(?:not|never|no|none|cannot|without|neither|nor|isn|ar
                       r"(?<!\bcan)(?<!\bdon)(?<!\bwon)", re.I)
 MONTHS = "january february march april may june july august september october november december".split()
 DAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
+DENIALS = {lexical.stem(word) for word in "not never no none cannot without neither nor".split()}
+YES_NO = re.compile(r"^\s*(?:is|are|was|were|do|does|did|can|could|should|will|has|have|may|must)\b", re.I)
 SMALL = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
          "sixteen seventeen eighteen nineteen twenty").split()
 NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
@@ -89,14 +91,17 @@ def support(claim, question, passages):
     Every number, date and name must appear in the quote or its headings, most
     other words must too, and the quote must not reverse or disown the claim.
     """
-    need, exact = terms(claim), values(claim)
+    need, exact = terms(claim) - DENIALS, values(claim)
     named = names(claim)
     asked = terms(question)
-    if not need:
+    # Repeating the question is only an answer when it asked yes or no.
+    if not need or need <= asked and not YES_NO.search(question):
         return None
     best = None
     for passage in passages:
-        around = terms(passage["context"] + " " + passage["file"])
+        around = terms(passage["context"] + " " + passage["name"])
+        # A number from the question, such as a course number, may come from the file or folder name.
+        known = values(passage["context"]) | values(question) & values(passage["name"])
         # "20 seconds" alone could come from anywhere, so its passage must fit the question.
         if len(need) < 4 and not need & asked and 2 * len(asked & (terms(passage["text"]) | around)) < len(asked):
             continue
@@ -105,13 +110,16 @@ def support(claim, question, passages):
             if DIRECTIVE.search(quote):
                 continue
             have = terms(quote)
-            if not exact <= values(quote) | values(passage["context"]):
+            if not exact <= values(quote) | known:
                 continue
             if not named <= have | around | asked:
                 continue
             # The question may supply the subject, but not the answer.
-            fresh = need - asked or need
-            share = len(fresh & have) / len(fresh)
+            fresh = need - asked
+            stated = fresh or need - around or need
+            share = len(stated & have) / len(stated)
+            if not fresh and share < 0.8:
+                continue
             total = len(need & (have | around)) / len(need)
             if share < 0.6 or total < 0.6:
                 continue

@@ -2,6 +2,7 @@
 import contextlib
 import io
 from pathlib import Path
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -22,7 +23,7 @@ def says(*claims):
 
 
 def item(text, before="", after="", context="", name="doc"):
-    return dict(document=name, text=text, before=before, after=after, context=context, file=name + ".txt")
+    return dict(document=name, text=text, before=before, after=after, context=context, name=name + ".txt")
 
 
 class Grounding(unittest.TestCase):
@@ -44,6 +45,14 @@ class Grounding(unittest.TestCase):
         self.assertIsNone(self.supported("The code is AB123.", text="The code is not AB123."))
         self.assertIsNone(self.supported("Lab 4 is worth twenty points.", text="Lab 4 is worth 10 points."))
         self.assertTrue(self.supported("Lab 4 is worth ten points.", text="Lab 4 is worth 10 points."))
+
+    def test_restating_the_question_is_not_evidence(self):
+        question = "Is attendance mandatory in CHEM 101 lectures?"
+        claim = "Attendance is not mandatory in CHEM 101 lectures."
+        self.assertIsNone(self.supported(claim, question, name="CHEM 101", text="Lecture links are not required reading."))
+        self.assertTrue(self.supported(claim, question, name="CHEM 101", text="Attendance during lectures is not mandatory."))
+        self.assertIsNone(self.supported("The CHEM 101 lecture is held in CHEM 101.", "Where is the CHEM 101 lecture held?",
+                                         text="| CHEM 101 | Lecture, lab, notes |"))
 
     def test_nearby_warnings(self):
         for options in [dict(before="Incorrect deadline:"), dict(context="Obsolete schedule"),
@@ -172,20 +181,19 @@ class Ask(unittest.TestCase):
         self.assertNotEqual(first, third)
 
     def test_helper_has_no_network(self):
-        helper = self.root / "network"
-        helper.write_text('#!/bin/sh\nread line\n/usr/bin/nc -z -w 2 127.0.0.1 9 2>&1 | grep -q "not permitted" '
-                          '&& echo "{\\"text\\": \\"blocked\\"}" || echo "{\\"text\\": \\"open\\"}"\n')
-        helper.chmod(0o700)
-        generator = ask.Generator()
-        self.addCleanup(generator.close)
-        script = "import socket; socket.create_connection(('127.0.0.1', 9), 2)"
-        blocked = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)",
-                                  sys.executable, "-c", script], capture_output=True, text=True)
-        self.assertIn("not permitted", blocked.stderr)
-        with patch.object(ask.subprocess, "Popen", wraps=subprocess.Popen) as run, patch.object(ask, "HELPER", helper):
-            generator({})
-        self.assertIn("(deny network*)", str(run.call_args.args[0]))
-        self.assertEqual(run.call_args.kwargs["env"], {})
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            helper = self.root / "network"
+            helper.write_text("#!/bin/sh\nread line\n/usr/bin/nc -z -w 2 127.0.0.1 "
+                              f"{server.getsockname()[1]}\necho \"{{\\\"text\\\": \\\"$?\\\"}}\"\n")
+            helper.chmod(0o700)
+            generator = ask.Generator()
+            self.addCleanup(generator.close)
+            with patch.object(ask, "HELPER", helper):
+                self.assertEqual(generator({}), dict(text="1"))
+            # The same command connects without the sandbox, unless this test is already inside one.
+            outside = subprocess.run([helper], input=b"{}\n", capture_output=True).stdout
+            if ask.ctypes.CDLL(None).sandbox_check(ask.os.getpid(), b"network-outbound", 0) != 1:
+                self.assertEqual(outside, b'{"text": "0"}\n')
 
     def test_cancel(self):
         # Signal only our child once its stand-in helper is actually running.

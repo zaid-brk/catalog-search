@@ -37,7 +37,7 @@ final class Hotkey {
         }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
     }
 
-    /// False when another app already holds the shortcut.
+    /// False when macOS refuses the shortcut. It allows one that another app also uses.
     func use(_ choice: Choice) -> Bool {
         if let registered { UnregisterEventHotKey(registered) }
         registered = nil

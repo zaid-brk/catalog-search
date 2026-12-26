@@ -46,7 +46,7 @@ struct SettingsView: View {
                     ForEach(Hotkey.Choice.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .onChange(of: shortcut) { taken = !changed() }
-                if taken { Text("Another app uses this shortcut. Choose a different one.").foregroundStyle(.red) }
+                if taken { Text("This shortcut is not available. Choose a different one.").foregroundStyle(.red) }
             }
         }
         .formStyle(.grouped)

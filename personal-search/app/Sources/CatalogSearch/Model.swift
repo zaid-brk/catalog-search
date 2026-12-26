@@ -31,7 +31,13 @@ final class Model {
     @ObservationIgnored private var searching = false
     @ObservationIgnored private var shown = ""
     @ObservationIgnored private var asked = 0
+    @ObservationIgnored private var stale = false
+    @ObservationIgnored private var whenFound: (() -> Void)?
     @ObservationIgnored private var running: Process?
+    @ObservationIgnored private var commands: Task<Void, Never>?
+    @ObservationIgnored private var pending = 0
+    @ObservationIgnored private var removing = [String]()
+    @ObservationIgnored private var interrupted = false
 
     init(setup: Setup = .shared) {
         self.setup = setup
@@ -78,6 +84,7 @@ final class Model {
         if case .thinking = page { engine.cancel() }
         page = .documents
         message = nil
+        whenFound = nil
         find()
     }
 
@@ -86,8 +93,9 @@ final class Model {
         searching = true
         Task {
             // One search at a time. Letters typed meanwhile become the next one.
-            while query != searched {
+            while query != searched || stale {
                 let wanted = query
+                stale = false
                 if wanted.isEmpty {
                     show(Documents(corrected: [:], documents: []), for: wanted)
                     break
@@ -97,17 +105,21 @@ final class Model {
                 case .cancelled: continue
                 case .failed(let text):
                     show(Documents(corrected: [:], documents: []), for: wanted)
-                    message = text
+                    if wanted == query { message = text }
                 default: searched = wanted
                 }
             }
             searching = false
+            whenFound?()
+            whenFound = nil
         }
     }
 
     private func show(_ result: Documents, for wanted: String) {
         searched = wanted
-        found = result.documents
+        found = result.documents.filter { document in
+            !removing.contains { document.best.path == $0 || document.best.path.hasPrefix($0 + "/") }
+        }
         corrected = result.corrected
         guard case .documents = page else { return }
         // Keep the selected document when an index update repeats the same search.
@@ -150,6 +162,7 @@ final class Model {
     }
 
     func back() {
+        whenFound = nil
         if case .documents = page { return close() }
         if case .thinking = page { engine.cancel() }
         asked += 1
@@ -158,6 +171,8 @@ final class Model {
     }
 
     func open(_ target: String? = nil) {
+        // Return pressed right after typing means the new results, not the old ones.
+        if target == nil, searching, case .documents = page { return whenFound = { self.open() } }
         guard let target = target ?? selection else { return }
         let words = words(target)
         Task {
@@ -172,6 +187,7 @@ final class Model {
     }
 
     func reveal() {
+        if searching, case .documents = page { return whenFound = { self.reveal() } }
         guard let target = selection else { return }
         Task {
             switch await engine.request("open", target) {
@@ -213,27 +229,52 @@ final class Model {
         }
     }
 
-    /// Runs one index command at a time and refreshes what is on screen.
+    /// Runs one index command at a time. What the user asked for has a label and goes before a background check.
     private func tool(_ label: String?, _ arguments: [String]) async {
-        guard running == nil else { return }
-        work = label
+        if label == nil {
+            guard pending == 0 else { return }
+        } else if work == nil, pending > 0 {
+            interrupted = true
+            running?.interrupt()
+        }
+        if label != nil { work = label }
+        pending += 1
+        let earlier = commands
+        let command = Task {
+            await earlier?.value
+            await execute(label, arguments)
+            pending -= 1
+        }
+        commands = command
+        await command.value
+        if interrupted, pending == 0 {
+            interrupted = false
+            Task { await update() }
+        }
+    }
+
+    private func execute(_ label: String?, _ arguments: [String]) async {
+        if label == nil, interrupted { return }
+        if label != nil { work = label }
         problem = nil
         do {
             let lines = try await setup.run(arguments) { running = $0 }
-            skipped = lines.filter { $0.hasPrefix("Skipped ") }.map { String($0.dropFirst(8)) }
+            if arguments[0] != "remove" {
+                skipped = lines.filter { $0.hasPrefix("Skipped ") }.map { String($0.dropFirst(8)) }
+            }
             checked = .now
         } catch let failure as Failure {
-            problem = failure.message
+            if label != nil || !interrupted { problem = failure.message }
         } catch {
-            problem = "The search tool is missing. Build the app again."
+            problem = "The search tool did not start. Try again."
         }
         running = nil
-        work = nil
+        if label != nil { work = nil }
         ready = setup.ready
-        guard ready else { return }
+        guard ready, label != nil || !interrupted else { return }
         await readStatus()
         if case .documents = page {
-            searched = ""
+            stale = true
             find()
         }
     }
@@ -259,7 +300,18 @@ final class Model {
     }
 
     func remove(_ source: Source) async {
+        // Nothing from the folder may stay on screen, including an answer.
+        if case .thinking = page { engine.cancel() }
+        asked += 1
+        page = .documents
+        found = []
+        selection = nil
+        skipped.removeAll { $0.hasPrefix(source.path) }
+        removing.append(source.path)
         await tool("Removing \(URL(fileURLWithPath: source.path).lastPathComponent)", ["remove", setup.index.path, source.path])
+        removing.removeAll { $0 == source.path }
+        stale = true
+        find()
     }
 
     func quit() {

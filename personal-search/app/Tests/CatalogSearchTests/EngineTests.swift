@@ -5,12 +5,20 @@ import Testing
 /// Stands in for search.py, so these run without the search model.
 private let tool = #"""
 import json, os, signal, sys, time
+here = os.path.dirname(sys.argv[0])
+if sys.argv[1] == "remove":
+    open(here + "/removed", "w").close()
+    sys.exit(0)
 if sys.argv[1] == "update":
+    if os.path.exists(here + "/slow"):
+        open(here + "/updating", "a").write("x")
+        time.sleep(20)
     print("Skipped /a.pdf: Damaged file", file=sys.stderr)
     sys.exit(0)
 if sys.argv[1] != "serve":
     sys.exit("Personal search: This overlaps a source that is already selected.")
 def stop(*_): raise KeyboardInterrupt
+if os.path.exists(here + "/loading"): time.sleep(1)
 signal.signal(signal.SIGINT, stop)
 print(json.dumps(dict(id=0, kind="status", sources=[])), flush=True)
 place = dict(target="hit-1", path="/d/a.pdf", name="a.pdf", folder="~/d", location="page 2", ocr=False,
@@ -21,8 +29,11 @@ for line in sys.stdin:
     try:
         if text == "crash": sys.exit("Personal search: Broken index.")
         if text == "slow": time.sleep(20)
+        if text == "brief": time.sleep(0.5)
         reply = dict(kind="documents", corrected={}, documents=[dict(
             place, name=text, type="pdf", why="text has lab", modified=1.5, more=[place], copies=[])])
+        if request["do"] == "ask":
+            reply = dict(kind="answer", lines=[dict(text="Yes", source=0)], sources=[place], conflicts=[])
     except KeyboardInterrupt:
         reply = dict(kind="cancelled")
     print(json.dumps(dict(reply, id=request["id"])), flush=True)
@@ -85,5 +96,77 @@ struct EngineTests {
         }
         #expect(!Model.isBroad(home.appending(path: "Documents/School")))
         #expect(!Model.isBroad(URL(fileURLWithPath: "/tmp/School")))
+    }
+
+    /// A question asked and dropped while the search model loads must not end the process or hold up a search.
+    @Test(.timeLimit(.minutes(1))) func cancelsBeforeTheToolIsReady() async throws {
+        try mark("loading")
+        let engine = Engine(setup: setup)
+        let slow = Task { await engine.request("ask", "slow") }
+        try await Task.sleep(for: .milliseconds(100))
+        engine.cancel()
+        guard case .cancelled = await slow.value else { Issue.record("not cancelled"); return }
+        #expect(await names(engine.request("find", "next")) == ["next"])
+        engine.stop()
+    }
+
+    /// A question waiting behind a search is dropped, and the search still finishes.
+    @Test(.timeLimit(.minutes(1))) func cancelLeavesASearchAlone() async throws {
+        let engine = Engine(setup: setup)
+        _ = await engine.request("find", "ready")
+        let search = Task { await engine.request("find", "brief") }
+        let question = Task { await engine.request("ask", "slow") }
+        try await Task.sleep(for: .milliseconds(200))
+        engine.cancel()
+        guard case .cancelled = await question.value else { Issue.record("not cancelled"); return }
+        #expect(await names(search.value) == ["brief"])
+        engine.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aRequestIsAnsweredWhenTheToolDiesUnnoticed() async throws {
+        let engine = Engine(setup: setup)
+        _ = await engine.request("find", "ready")
+        let lost = Task { await engine.request("find", "crash") }
+        try await Task.sleep(for: .milliseconds(5))
+        usleep(500_000) // The main thread is busy while the process ends.
+        let next = await engine.request("find", "next")
+        guard case .failed = await lost.value else { Issue.record("no failure"); return }
+        #expect(names(next) == ["next"])
+        engine.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func removingWorksDuringACheckAndClearsTheAnswer() async throws {
+        try FileManager.default.createDirectory(at: setup.index, withIntermediateDirectories: true)
+        try Data().write(to: setup.index.appending(path: "state.json"))
+        let model = Model(setup: setup)
+        model.text = "door code"
+        model.ask()
+        try await until { if case .answer = model.page { true } else { false } }
+
+        try mark("slow")
+        let check = Task { await model.update() }
+        try await until { exists("updating") }
+        let source = try JSONDecoder().decode(Source.self, from: Data(#"{"path":"/d","name":"d","missing":false,"documents":1}"#.utf8))
+        let removal = Task { await model.remove(source) }
+        try await until { model.work != nil }
+        guard case .documents = model.page else { Issue.record("the answer is still on screen"); return }
+        #expect(model.found.isEmpty)
+        try FileManager.default.removeItem(at: folder.appending(path: "slow"))
+        await removal.value
+        await check.value
+        #expect(exists("removed"))
+        #expect(model.problem == nil)
+        #expect(model.work == nil)
+        // The interrupted check runs again.
+        try await until { model.skipped == ["/a.pdf: Damaged file"] }
+        model.quit()
+    }
+
+    private var folder: URL { setup.tool.deletingLastPathComponent() }
+    private func mark(_ name: String) throws { try Data().write(to: folder.appending(path: name)) }
+    private func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: folder.appending(path: name).path) }
+    private func until(_ done: () -> Bool) async throws {
+        for _ in 0..<500 where !done() { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(done())
     }
 }

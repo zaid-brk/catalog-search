@@ -19,7 +19,10 @@ struct Setup {
     var ready: Bool { FileManager.default.fileExists(atPath: index.appending(path: "state.json").path) }
 
     /// The search tool never needs the network, so macOS denies it.
-    func process(_ arguments: [String]) -> Process {
+    func process(_ arguments: [String]) throws -> Process {
+        guard FileManager.default.isExecutableFile(atPath: python.path), FileManager.default.fileExists(atPath: tool.path) else {
+            throw Failure(message: "The search tool is missing. Build the app again.")
+        }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
         process.arguments = ["-p", "(version 1)(allow default)(deny network*)", python.path, tool.path] + arguments
@@ -29,7 +32,7 @@ struct Setup {
 
     /// Run one index command. Returns its messages, or throws the last one when it fails.
     @MainActor func run(_ arguments: [String], started: (Process) -> Void) async throws -> [String] {
-        let process = process(arguments)
+        let process = try process(arguments)
         let output = Pipe()
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
@@ -56,6 +59,7 @@ struct Failure: Error {
 }
 
 /// One warm search process. It starts when needed and again after a crash.
+/// It gets one request at a time, so a cancel can only reach the request it is meant for.
 @MainActor
 final class Engine {
     private let setup: Setup
@@ -65,7 +69,14 @@ final class Engine {
     private var last = 0
     private var buffer = Data()
     private var errors = Data()
-    private var waiting = [Int: CheckedContinuation<Reply, Never>]()
+    private var waiting = [Request]()
+    private var loaded = false
+    private var sent = false
+
+    private struct Request {
+        let id: Int, action: String, line: Data
+        let reply: CheckedContinuation<Reply, Never>
+    }
 
     init(setup: Setup) { self.setup = setup }
 
@@ -79,13 +90,26 @@ final class Engine {
             return .failed("That search could not be read.")
         }
         return await withCheckedContinuation { continuation in
-            waiting[id] = continuation
-            do { try input?.write(contentsOf: line + Data("\n".utf8)) } catch { finish(run) }
+            waiting.append(Request(id: id, action: action, line: line + Data("\n".utf8), reply: continuation))
+            send()
         }
     }
 
-    /// Stops the request being worked on. The process stays ready.
-    func cancel() { process?.interrupt() }
+    private func send() {
+        guard loaded, !sent, let next = waiting.first else { return }
+        sent = true
+        do { try input?.write(contentsOf: next.line) } catch { finish(run) }
+    }
+
+    /// Stops a question, whether it is being worked on or still waiting. The process stays ready.
+    func cancel() {
+        guard let index = waiting.firstIndex(where: { $0.action == "ask" }) else { return }
+        if index == 0, sent {
+            process?.interrupt()
+        } else {
+            waiting.remove(at: index).reply.resume(returning: .cancelled)
+        }
+    }
 
     func stop() {
         try? input?.close()
@@ -93,7 +117,9 @@ final class Engine {
     }
 
     private func start() throws {
-        let process = setup.process(["serve", setup.index.path])
+        // The last process may have died with its end still unread.
+        finish(run)
+        let process = try setup.process(["serve", setup.index.path])
         let (input, output, errors) = (Pipe(), Pipe(), Pipe())
         process.standardInput = input
         process.standardOutput = output
@@ -129,7 +155,12 @@ final class Engine {
         while let end = buffer.firstIndex(of: 10) {
             let (id, reply) = Reply.read(buffer[buffer.startIndex..<end])
             buffer = Data(buffer[(end + 1)...])
-            if let id { waiting.removeValue(forKey: id)?.resume(returning: reply) }
+            if id == 0 { loaded = true }
+            if sent, id == waiting.first?.id {
+                sent = false
+                waiting.removeFirst().reply.resume(returning: reply)
+            }
+            send()
         }
     }
 
@@ -138,9 +169,11 @@ final class Engine {
         run += 1
         let line = String(decoding: errors, as: UTF8.self).split(separator: "\n").last.map(String.init)
         let stopped = waiting
-        waiting = [:]
+        waiting = []
+        loaded = false
+        sent = false
         process = nil
         input = nil
-        stopped.values.forEach { $0.resume(returning: .failed(Failure.clean(line))) }
+        stopped.forEach { $0.reply.resume(returning: .failed(Failure.clean(line))) }
     }
 }

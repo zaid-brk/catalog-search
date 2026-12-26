@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 repository=$(cd ../.. && pwd)
 python="${PYTHON:-$repository/.venv-semantic/bin/python}"
-for file in "$python" "$repository/build/catalog" "$repository/build/personal-pdf" "$repository/build/personal-generate"; do
+for file in "$python" "$repository/build/catalog" "$repository/build/personal-pdf"; do
     [ -x "$file" ] || { echo "Missing $file. Follow the setup in personal-search/README.md first." >&2; exit 1; }
 done
 swift build -c release

@@ -16,7 +16,7 @@ enum Reader {
         view.autoScales = true
         view.document = document
         view.highlightedSelections = matches(words, on: page).map {
-            $0.color = NSColor(srgbRed: 1, green: 0.87, blue: 0.25, alpha: 1)
+            $0.color = NSColor(srgbRed: 1, green: 0.69, blue: 0, alpha: 0.55)
             return $0
         }
         window.contentView = view

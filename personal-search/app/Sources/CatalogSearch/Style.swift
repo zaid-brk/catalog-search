@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Frosted glass over the desktop, real file icons, and one yellow for the words that matched.
+/// Frosted glass with real file icons, and the website's amber and black strip.
 enum Style {
-    static let radius: CGFloat = 20
+    static let radius: CGFloat = 14
     static let ink = color((0x16181A, 1), (0xF4F5F6, 1))
     static let quiet = color((0x16181A, 0.66), (0xF4F5F6, 0.62))
     static let rule = color((0x000000, 0.10), (0xFFFFFF, 0.09))
@@ -12,10 +12,13 @@ enum Style {
     static let key = color((0x000000, 0.07), (0xFFFFFF, 0.12))
     /// Keeps text readable whatever is behind the window.
     static let tint = color((0xF6F7F8, 0.62), (0x1A1C1F, 0.58))
-    static let mark = color((0x16181A, 1), (0xFFD93D, 1))
-    static let markGround = color((0xFFE257, 1), (0xFFD93D, 0))
+    static let mark = color((0x16181A, 1), (0xFFB000, 1))
+    static let markGround = color((0xFFB000, 0.55), (0xFFB000, 0))
+    static let amber = color((0xFFB000, 1), (0xFFB000, 1))
+    /// The black strip from the website. What sits on it always uses the dark colors.
+    static let strip = color((0x0A0A0A, 0.92), (0x0A0A0A, 0.6))
 
-    static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+    static func font(_ size: CGFloat, _ weight: Font.Weight = .medium) -> Font {
         .system(size: size, weight: weight)
     }
 
@@ -71,7 +74,7 @@ struct Marked: View {
         Text(pieces.reduce(into: AttributedString()) { text, piece in
             var part = AttributedString(piece.text)
             if piece.matched {
-                part.font = Style.font(size, .semibold)
+                part.font = Style.font(size, .bold)
                 part.foregroundColor = Style.mark
                 part.backgroundColor = Style.markGround
             }

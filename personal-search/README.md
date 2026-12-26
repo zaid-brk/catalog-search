@@ -37,7 +37,30 @@ To use the commands from any directory, add this to `~/.zshrc` with your own pat
 docs() { ~/catalog-search/.venv-semantic/bin/python ~/catalog-search/personal-search/search.py "$@"; }
 ```
 
-## Use it
+## Mac app
+
+After the setup above, build the app and open it. It uses this clone, so keep the clone where it is.
+
+```sh
+personal-search/app/build-app.sh
+open "personal-search/app/.build/Catalog Search.app"
+```
+
+Choose the folders to search. Then press Shift + Command + Space in any app and type what you remember.
+
+| Press | To |
+| --- | --- |
+| Return | Open the document. PDFs open on the matching page. |
+| Command + Return | Ask, with the quote behind each line |
+| Option + Return | Show the file in Finder |
+| Up and Down | Move through the results |
+| Escape | Go back, cancel an answer or close |
+
+The app checks for changed files every five minutes and when you open it. Add or remove folders, see skipped files and change the shortcut from the folder button. Your files are only read. The search process has no network access.
+
+The index is in `~/Library/Application Support/Catalog Search`. macOS may ask once for access to the folders you chose, and to the folder that holds this clone.
+
+## Use the terminal
 
 Build an index from folders you choose. Keep the index outside those folders.
 
@@ -67,10 +90,11 @@ docs update ~/.school-index
 docs watch ~/.school-index --interval 30
 docs pause ~/.school-index
 docs resume ~/.school-index
+docs add ~/.school-index ~/Documents/Work
 docs remove ~/.school-index ~/Documents/Trips
 ```
 
-`update` runs once and `watch` keeps going until you stop it. Neither installs anything. Only new or edited text is encoded again, and a renamed file keeps its passages. A changed or deleted file disappears from results at once, even before the next update. `remove` stops results from a source immediately and deletes its passages from the index. It never touches the original files.
+`update` runs once and `watch` keeps going until you stop it. Neither installs anything. Only new or edited text is encoded again, and a renamed file keeps its passages. A changed or deleted file disappears from results at once, even before the next update. `add` indexes one more file or folder. `remove` stops results from a source immediately and deletes its passages from the index. It never touches the original files.
 
 `pause` stops watch from publishing changes until `resume`. `retry` runs one update even while paused.
 
@@ -105,7 +129,8 @@ The model helper has no tools and no network access, and nothing is saved betwee
 ```sh
 swiftc personal-search/fixture.swift -o build/personal-fixture
 cd personal-search
-../.venv-semantic/bin/python -m unittest test_search test_updates test_ask
+../.venv-semantic/bin/python -m unittest test_search test_serve test_updates test_ask
+swift test --package-path app
 ../.venv-semantic/bin/python evaluate.py --ask --show
 ```
 

@@ -147,7 +147,7 @@ def build(source, directory, model, also=()):
 
 def update(directory, model, action, source=None, interval=2):
     store.state(directory)
-    if action in ("pause", "resume", "remove"):
+    if action in ("pause", "resume", "remove", "add"):
         store.control(directory, action, source)
         if action == "pause":
             return
@@ -174,7 +174,7 @@ def update(directory, model, action, source=None, interval=2):
             notes = io.StringIO()
             try:
                 with contextlib.redirect_stderr(notes):
-                    count = store.refresh(directory, collect, get_encoder, retry=action in ("retry", "update"))
+                    count = store.refresh(directory, collect, get_encoder, retry=action in ("retry", "update", "add"))
             finally:
                 # Watching repeats the scan, so only show skipped files when the list changes.
                 if notes.getvalue() != shown:
@@ -288,8 +288,8 @@ class Session:
                     scores[hit["row"]] = hit["score"]
         except BaseException:
             # A reply may still be on its way. Start a new worker for the next query.
-            self.close()
             self.version = None
+            self.close()
             raise
         found = scores > -1
         scores[~found] = scores[found].min(initial=0.2) - 0.02
@@ -338,8 +338,10 @@ class Session:
                 continue
             rows = np.flatnonzero(catalog.owner == i)
             best = rows[np.argsort(-passages[rows], kind="stable")[:3]]
-            found.append(dict(document=catalog.docs[i], info=doc, score=float(scores[i]), copies=[],
-                              features={name: float(value[i]) for name, value in features.items()},
+            signals = {name: float(value[i]) for name, value in features.items()}
+            found.append(dict(document=catalog.docs[i], info=doc, score=float(scores[i]), copies=[], features=signals,
+                              # Keyword mode lists only files with a matching word, so there is nothing to warn about.
+                              close=options.get("mode") == "keyword" or discover.close(query, signals),
                               passages=[dict(catalog.rows[r], id=catalog.ids[r]) for r in best]))
         return query, found
 
@@ -452,6 +454,8 @@ def show_documents(directory, query, found, commands=True):
     show_query(query)
     if not found:
         print("No matches.")
+    elif not any(item["close"] for item in found):
+        print("No close match. These are the nearest:")
     for number, item in enumerate(found, 1):
         doc, row = item["info"], item["passages"][0]
         path = Path(doc["path"])
@@ -569,18 +573,19 @@ def main():
             query.add_argument("--probes", type=int, default=2)
             query.add_argument("--limit", type=int, default=5)
     actions.add_parser("session", help="keep the model loaded and take many queries").add_argument("directory", type=Path)
+    actions.add_parser("serve", help="answer JSON requests from an app").add_argument("directory", type=Path)
     viewer = actions.add_parser("open", help="open a result at its page or passage")
     viewer.add_argument("directory", type=Path)
     viewer.add_argument("target")
-    for command in ("watch", "update", "pause", "resume", "retry", "remove"):
+    for command in ("watch", "update", "pause", "resume", "retry", "add", "remove"):
         control = actions.add_parser(command)
         control.add_argument("directory", type=Path)
-        if command == "remove":
+        if command in ("add", "remove"):
             control.add_argument("source", type=explicit_source)
         if command == "watch":
             control.add_argument("--interval", type=int, default=2)
     args = parser.parse_args()
-    if args.action in ("watch", "update", "pause", "resume", "retry", "remove"):
+    if args.action in ("watch", "update", "pause", "resume", "retry", "add", "remove"):
         interval = getattr(args, "interval", 2)
         if interval < 1:
             parser.error("Watch interval must be at least one second.")
@@ -589,6 +594,9 @@ def main():
         return build(args.source, args.directory, args.model, args.also)
     if args.action == "session":
         return interactive(args.directory, args.model)
+    if args.action == "serve":
+        import serve
+        return serve.serve(args.directory, args.model)
     with Session(args.directory, args.model) as session:
         if args.action == "open":
             path, row = session.resolve(args.target)

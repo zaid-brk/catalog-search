@@ -29,7 +29,10 @@ KINDS = [(re.compile(r"\b(?:slides?|decks?|power ?points?|presentations?|lecture
 QUESTION = re.compile(r"^\s*(?:who|what|when|why|how|which|does|do|did|is|are|can|could|should|was|were|compare|"
                       r"explain|summari[sz]e|list)\b", re.I)
 
-Query = namedtuple("Query", "text words terms kinds period corrected")
+# With only these and a date or file type, a search is for any such file.
+ANY = re.compile(r"\b(?:all|s|documents?|files?|notes?|(?:any|every|some)?things?|stuff|modified|edited|changed|saved|recent|new)\b", re.I)
+
+Query = namedtuple("Query", "text words terms kinds period corrected subject")
 
 
 def intent(text):
@@ -77,6 +80,10 @@ def understand(text, keywords, names, real=lambda word: False, today=None):
     found = period(text, today)
     words = text.replace(found[2], " ") if found else text
     kinds = {kind for pattern, kind in KINDS if pattern.search(words)}
+    subject = ANY.sub(" ", ASKING.sub(" ", words))
+    for pattern, _ in KINDS:
+        subject = pattern.sub(" ", subject)
+    subject = any(lexical.stem(word.lower()) not in lexical.STOP for word in lexical.WORD.findall(subject))
     words = FILLER.sub(" ", ASKING.sub(" ", words))
     corrected = {}
 
@@ -90,7 +97,7 @@ def understand(text, keywords, names, real=lambda word: False, today=None):
         return better or match[0]
 
     words = " ".join(lexical.WORD.sub(repair, words).split()).strip(" ?.,") or text
-    return Query(text, words, lexical.query_terms(words), kinds, found and found[:2], corrected)
+    return Query(text, words, lexical.query_terms(words), kinds, found and found[:2], corrected, subject)
 
 
 def sketch(text, size=64):
@@ -175,7 +182,8 @@ class Catalog:
                 spread[np.unique(self.owner[rows])] += weight
         spread /= total or 1
         named, titled = self.naming(query, self.names), self.naming(query, self.titles)
-        return passage, dict(best=best, spread=spread, named=named, whole=named > 0.99, titled=titled,
+        return passage, dict(best=best, spread=spread, nearest=self.per_document(similarity, -1),
+                             covered=self.per_document(coverage), named=named, whole=named > 0.99, titled=titled,
                              kind=np.array([self.matches_kind(doc, query.kinds) for doc in self.info]),
                              period=np.array([self.matches_period(doc, query.period) for doc in self.info]))
 
@@ -194,6 +202,16 @@ class Catalog:
 
 
 WEIGHTS = dict(best=1.0, spread=0.25, named=0.4, whole=0.6, titled=0.15, kind=0.12, period=0.35)
+
+
+def close(query, features):
+    """False when a document is only the nearest thing, not a likely match. Set with private questions."""
+    likely = bool(features["named"] >= 0.5 or features["covered"] >= 0.8 or
+                  features["nearest"] + 0.15 * features["covered"] >= 0.44)
+    if not query.subject and (query.period or query.kinds):
+        # "Lecture" can mean slides or a file with that name.
+        return (not query.period or features["period"] >= 1) and (not query.kinds or features["kind"] > 0 or likely)
+    return likely
 
 
 def combine(features):

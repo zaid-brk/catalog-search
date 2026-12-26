@@ -104,6 +104,8 @@ class Grounding(unittest.TestCase):
     def test_lines(self):
         self.assertEqual(list(ask.lines("- One fact [2]\n1. Two facts. [1, 3]\n\nNONE\nLoose")),
                          [("One fact", 2), ("Two facts.", 1), ("Loose", None)])
+        self.assertEqual(list(ask.lines("[1] June 3 at 5 PM [2] June 9 [4] NONE\n[3] May 1.")),
+                         [("June 3 at 5 PM", 1), ("June 9", 2), ("May 1.", 3)])
         self.assertEqual(list(ask.lines("If A, B, . . . are disjoint. 2")), [("If A, B, . . . are disjoint.", None)])
 
 

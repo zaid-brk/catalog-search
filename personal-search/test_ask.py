@@ -16,6 +16,7 @@ import search
 QUESTION = "When is my operating systems assignment due?"
 QUOTE = "The operating systems assignment is due November 18 at 11:59 PM."
 PDF = "Assignment 4.pdf"
+TERM = "The midterm is on October 21 in Room 350. Lab 4 is due on November 6 at 11:59 pm."
 
 
 def says(*claims):
@@ -63,15 +64,27 @@ class Grounding(unittest.TestCase):
                 ("Bring at most 3 guests.", "Bring at least 3 guests."),
                 ("The lab meets in Hall 350.", "Meeting place: Hall 350\nMeeting type: LAB\nMeeting place: Hall 596"),
                 ("The exam is May 5.", "Chapter 5 may be on the exam."), ("No, you're not!", "NO, YOU'RE NOT!"),
+                # The 4 in Lab 4 is part of its name, so it must not vouch for the midterm's date.
+                ("Lab 4 is due on October 21.", TERM), ("Exam 2 is on March 3.", "Exam 1 is on March 3. Exam 2 is on April 9."),
+                ("Chapter 5 is due on Friday.", "The essay is due on Friday. Chapter 5 is due on Monday."),
+                ("Room 210 closes at 5 PM.", "The office closes at 5 PM. Room 210 closes at 9 PM."),
                 ("Use 10.0.0.1:80:10.0.0.1:80.", "Use port 80 and bind 10.0.0.1."),
                 ("Dana is the treasurer.", "Dana was the treasurer until 2023.")]:
             self.assertIsNone(self.supported(claim, "What does it say?", text=text), claim)
         for claim, text in [
+                ("Lab 4 is due on November 6 at 11:59 pm.", TERM), ("Lab 4 is due on November 6.", "Lab 4\nDue November 6"),
+                ("Lab 4 is due on November 6.", "Lab 4: due November 6"),
+                ("The midterm is on October 21 and lab 4 is due on November 6.", TERM),
                 ("The essay is due December 1.", "Essay due Dec. 1, 2026"), ("The room opens at 5 PM.", "Room opens 5:00 p.m."),
                 ("The timer is 60 seconds.", "A 60-second timer"), ("The fee is 20 dollars.", "The fee is $20."),
                 ("The trip is in December.", "The trip is December 14.")]:
             question = f"What about the {claim.split()[1]}?"
             self.assertTrue(self.supported(claim, question, text=text), claim)
+
+    def test_sentences(self):
+        for text, count in [("It closes at 5 PM. Room 210 closes at 9 PM.", 2), ("We used LRU. It won.", 2),
+                            ("Ask J. Smith or Dr. Lee.", 1), ("The U.S. Army and the Ph.D. program.", 1)]:
+            self.assertEqual(len(list(grounding.sentences(text))), count, text)
 
     def test_disagreements(self):
         for a, b, expected in [

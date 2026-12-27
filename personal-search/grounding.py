@@ -44,7 +44,7 @@ LABEL = re.compile(r"\b(lab|homework|hw|chapter|exam|midterm|quiz|week|project|p
                    r"lecture|figure|table|question|assignment|unit|module|sprint|phase)\s*#?(\d+)", re.I)
 OPPOSITES = [("at least", "at most"), ("before", "after"), ("minimum", "maximum"), ("more than", "less than")]
 SENTENCE = re.compile(r"(?<!\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.)(?<!\bSept\.)"
-                      r"(?<![A-Z]\.)(?<![\s,.]\.)(?<!\b[A-Z]r\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])[\"')\]*_]*\s+|\n+")
+                      r"(?<!\b[A-Z]\.)(?<![\s,.]\.)(?<!\b[A-Z]r\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])[\"')\]*_]*\s+|\n+")
 
 
 def plain(text):
@@ -149,10 +149,13 @@ def reversed_claim(claim, quote):
     return any(a in claim and a not in quote and b in quote for pair in OPPOSITES for a, b in (pair, pair[::-1]))
 
 
-def mixes_records(text, parts, start, end, need, exact):
+def mixes_records(claim, text, parts, start, end, need, exact):
     """True when a quote takes its value from one sentence and its subject from another that has its own value."""
     inside = [text[a:b] for a, b in parts if start <= a and b <= end]
-    holders = [part for part in inside if any(stated({v}, values(part)) for v in exact)]
+    # The 4 in "Lab 4 is due May 5" says which lab, so it does not show where May 5 came from.
+    subject = LABEL.search(claim)
+    facts = exact - {subject[2]} if subject else exact
+    holders = [part for part in inside if any(stated({v}, values(part)) for v in facts or exact)]
     if not holders:
         return False
     lacking = need - terms(" ".join(holders))
@@ -215,7 +218,7 @@ def support(claim, question, passages):
             if negated(claim) != negated(quote) and not (negated(quote) and len(have) > 2.5 * len(need)):
                 continue
             related = len(asked & (have | around)) / max(len(asked), 1)
-            if mixes_records(passage["text"], parts, start, end, need - around, exact - known):
+            if mixes_records(claim, passage["text"], parts, start, end, need - around, exact - known):
                 continue
             score = share + 0.5 * total + 0.3 * related - 0.0006 * len(quote)
             if best is None or score > best[0]:

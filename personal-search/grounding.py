@@ -39,6 +39,11 @@ MEASURE = re.compile(
     r"(\$)?((?:(?<![\w)\]])-)?\d[\d,]*(?:\.\d+)?)(?:[\s-]?(%|(?:percent|points?|pts?|thousand|million|billion|dollars?|"
     r"seconds?|secs?|ms|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|pages?|bytes?|[kmg]i?b|mg|kg|g|ml|cm|mm|km)\b))?",
     re.I)
+# "Submit by May 5" and "It is due May 5" go on about the subject before them.
+CONTINUES = re.compile(
+    r"\W*(?:(?:\w+\W+){0,2}(?:it|this|that|they|these)|(?:(?:the|please|all|final|your)\s+)*(?:submit|submissions?|turn|hand|"
+    r"upload|send|bring|read|deadline|due|last|opens?|closes?|starts?|ends?|times?|dates?|when|where|location|place|"
+    r"room|reports|work|answers|you|we))\b", re.I)
 FIELD = re.compile(r"[A-Z][\w /]{1,30}:")
 LABEL = re.compile(r"\b(lab|homework|hw|chapter|exam|midterm|quiz|week|project|problem|part|section|page|room|step|version|"
                    r"lecture|figure|table|question|assignment|unit|module|sprint|phase)\s*#?(\d+)", re.I)
@@ -97,8 +102,7 @@ def stated(wanted, present):
 def names(text):
     """Identifiers and capitalized words after the start of a sentence."""
     found = set()
-    # Dates are checked by value, so the Nov in Nov 13 is not a name.
-    for sentence in SENTENCE.split(DATE.sub("on", plain(text))):
+    for sentence in SENTENCE.split(plain(text)):
         for i, word in enumerate(re.findall(r"[A-Za-z][\w.+#/-]*\w|[A-Za-z]", sentence)):
             if any(c.isupper() for c in word[1:]) or re.search(r"[_\d/]", word) or (i and word[0].isupper()):
                 found.update(lexical.tokens(word))
@@ -108,10 +112,6 @@ def names(text):
 
 def terms(text):
     text = re.sub(r"\$(?=\d)", "dollar ", plain(text))
-    # Nov 13 and 11/13 use the same words as November 13.
-    text = DATE.sub(lambda m: next(name for name in MONTHS if name.startswith((m[1] or m[4])[:3].lower()))
-                    + " " + (m[2] or m[3]), text)
-    text = SLASHED.sub(lambda m: f"{MONTHS[int(m[1]) - 1]} {int(m[2])}", text)
     return {t for t in lexical.tokens(text) if t not in lexical.STOP and (len(t) > 1 or t.isdigit())}
 
 
@@ -169,41 +169,80 @@ def mixes_records(text, parts, start, end, need, exact):
 
 
 def kind(value):
-    """What a value measures. Only values of one kind can be mistaken for each other."""
+    """Tell dates and times apart from other values."""
     if re.fullmatch(r"\d+/\d+", value) or value in DAYS or value in MONTHS:
         return "date"
-    if re.fullmatch(r"[\d:]+[ap]m|\d+:\d+", value):
-        return "time"
-    return value.partition(" ")[2]
+    return "time" if re.fullmatch(r"[\d:]+[ap]m|\d+:\d+", value) else ""
 
 
-def takes_from_another(claim, parts, need):
-    """True when "Lab 4 is due May 5" gets May 5 from a sentence about something else.
+def when(text):
+    """The dates and times in a text."""
+    return {v for v in values(text) if kind(v)}
 
-    Lab 4 must have its own date elsewhere in the quote, and the sentence with
-    May 5 must name another subject. "It is due May 5" does not.
-    """
+
+def records(text):
+    """Split a schedule such as "Nov 6: Lab 4 Nov 13: Lab 5" before each date. Yields (text, starts with a date)."""
+    starts = [m.start() for pattern in (DATE, SLASHED, CLOCK) for m in pattern.finditer(text)
+              if re.match(r"\s*:(?!\d)", text[m.end():])]
+    edges = sorted({0, *starts, len(text)})
+    for a, b in zip(edges, edges[1:]):
+        if text[a:b].strip():
+            yield text[a:b], any(a <= start < b for start in starts)
+
+
+def spelled(text):
+    """Write Nov 13 as November 13. Lowercase "dec 5" may not be a date."""
+    return DATE.sub(lambda m: m[0] if (m[1] or m[4])[0].islower() else " ".join(
+        [next(name for name in MONTHS if name.startswith((m[1] or m[4])[:3].lower())), str(int(m[2] or m[3]))]), text)
+
+
+def about(claim, text):
+    """Share of a claim's words found in a text, leaving out values. Lab 4 is never about Lab 5."""
     subject = LABEL.search(claim)
-    if not subject:
-        return False
-    name, number = subject[1].lower(), subject[2]
-    own = [part for part in parts if (name, number) in labels(part)]
-    rivals = {kind(v) for part in own for v in values(part) - {number}}
+    if subject and (subject[1].lower(), subject[2]) not in labels(text):
+        return 0
+    for pattern in (DATE, SLASHED, CLOCK):
+        claim = pattern.sub(" ", claim)
+    need = {term for term in terms(claim) if not term.isdigit()} - {"due", *map(lexical.stem, DAYS)}
+    return len(need & terms(text)) / len(need) if need else 0
 
-    def foreign(part):
-        if any(n == name and i != number for n, i in labels(part)):
-            return True
-        if re.match(r"\W*(?:\w+\W+){0,2}(?:it|this|that|they|these)\b", part, re.I):
-            return False
-        months = {lexical.stem(word) for m in MONTHS for word in (m, m[:3])} | {lexical.stem(d) for d in DAYS} | {"pm", "am"}
-        words = [t for t in map(lexical.stem, re.findall(r"[a-z]+", part.lower())) if t not in lexical.STOP | months]
-        return bool(words) and words[0] not in need
 
-    for value in values(claim) - {number}:
-        holders = [part for part in parts if stated({value}, values(part))]
-        if kind(value) in rivals and holders and all(part not in own and foreign(part) for part in holders):
-            return True
-    return False
+def clause(claim, value):
+    """The part of a claim that states a value: "lab 4 is due May 5" in "Lab 3 is due May 1 and lab 4 is due May 5"."""
+    parts = re.split(r"\s*(?:[;,]|\band\b|\bbut\b)\s+", claim)
+    part = next((part for part in parts if value in values(part)), claim)
+    return part if LABEL.match(part) or re.match(r"the\b|[A-Z]", part) else claim
+
+
+def dated(claim, quote, passage):
+    """Whether the quote ties the claim's dates and times to their subject.
+
+    False when one belongs to something else: its line names another subject,
+    and a line about the right one has its own. True when every date shares
+    a line with its subject. None when neither is certain.
+    """
+    lines = [text for a, b in sentences(passage) for text, _ in records(passage[a:b])]
+    wanted, clear = when(claim), True
+    for value in wanted:
+        topic = clause(claim, value)
+        for sentence in (quote[a:b] for a, b in sentences(quote)):
+            for text, scheduled in records(sentence):
+                if not stated({value}, values(text)):
+                    continue
+                share = about(topic, text)
+                sure = share >= 0.5 and len(when(text)) == 1
+                clear = clear and sure
+                if scheduled and not sure:
+                    return False
+                subject = LABEL.search(topic)
+                other = subject and any(name == subject[1].lower() for name, _ in labels(text)) and not share
+                if CONTINUES.match(text) and not other:
+                    continue
+                for line in lines:
+                    own = {v for v in when(line) if kind(v) == kind(value)}
+                    if about(topic, line) > share and about(topic, line) >= 0.5 and own and not stated({value}, own):
+                        return False
+    return bool(wanted) and clear or None
 
 
 def support(claim, question, passages):
@@ -236,7 +275,13 @@ def support(claim, question, passages):
             quote = passage["text"][start:end]
             if DIRECTIVE.search(quote):
                 continue
-            have = terms(quote)
+            tied = dated(claim, quote, passage["text"])
+            if tied is False:
+                continue
+            # Nov 13 is the same as November 13, once it is clear what the date is for.
+            write = spelled if tied else str
+            need, named, asked = terms(write(claim)) - DENIALS, names(write(claim)), terms(write(question))
+            have = terms(write(quote))
             if not stated(exact, values(quote) | known) or reversed_claim(claim, quote):
                 continue
             if not named <= have | around | asked:
@@ -258,9 +303,7 @@ def support(claim, question, passages):
             if negated(claim) != negated(quote) and not (negated(quote) and len(have) > 2.5 * len(need)):
                 continue
             related = len(asked & (have | around)) / max(len(asked), 1)
-            inside = [passage["text"][a:b] for a, b in parts if start <= a and b <= end]
-            if mixes_records(passage["text"], parts, start, end, need - around, exact - known) or (
-                    takes_from_another(claim, inside, need)):
+            if mixes_records(passage["text"], parts, start, end, need - around, exact - known):
                 continue
             score = share + 0.5 * total + 0.3 * related - 0.0006 * len(quote)
             if best is None or score > best[0]:

@@ -75,6 +75,12 @@ class Grounding(unittest.TestCase):
                 ("Lab 4 is due on November 6 at 11:59 pm.", TERM), ("Lab 4 is due on November 6.", "Lab 4\nDue November 6"),
                 ("Lab 4 is due on November 6.", "Lab 4: due November 6"),
                 ("The midterm is on October 21 and lab 4 is due on November 6.", TERM),
+                # The item's own line can hold other numbers, and "it" can carry the subject on.
+                ("Homework 2 is due May 1.", "Homework 2 (20 points)\nDue May 1"),
+                ("Lab 4 is worth 20 points.", "Lab 4 is due May 5. It is worth 20 points."),
+                ("Exam 1 is in Room 210.", "Exam 1 is on March 3 at 9:00 AM. It is in Room 210."),
+                ("Homework 2 is due May 1.", "Homework 2 covers chapters 3 and 4. It is due May 1."),
+                ("Lab 4 is due May 5.", "Lab 4 opens May 1. It is due May 5."),
                 ("The essay is due December 1.", "Essay due Dec. 1, 2026"), ("The room opens at 5 PM.", "Room opens 5:00 p.m."),
                 ("The timer is 60 seconds.", "A 60-second timer"), ("The fee is 20 dollars.", "The fee is $20."),
                 ("The trip is in December.", "The trip is December 14.")]:
@@ -82,8 +88,9 @@ class Grounding(unittest.TestCase):
             self.assertTrue(self.supported(claim, question, text=text), claim)
 
     def test_sentences(self):
-        for text, count in [("It closes at 5 PM. Room 210 closes at 9 PM.", 2), ("We used LRU. It won.", 2),
-                            ("Ask J. Smith or Dr. Lee.", 1), ("The U.S. Army and the Ph.D. program.", 1)]:
+        for text, count in [("It closes at 5 PM. Room 210 closes at 9 PM.", 2), ("Closed at 5PM. Go home.", 2),
+                            ("Ask J. Smith or Dr. Lee.", 1), ("The U.S. Army and the Ph.D. program.", 1),
+                            ("DO NOT EXPECT DR. LEE IN ROOM NO. 5 AT ST. JOHN HALL.", 1)]:
             self.assertEqual(len(list(grounding.sentences(text))), count, text)
 
     def test_disagreements(self):

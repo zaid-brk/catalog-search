@@ -44,7 +44,7 @@ LABEL = re.compile(r"\b(lab|homework|hw|chapter|exam|midterm|quiz|week|project|p
                    r"lecture|figure|table|question|assignment|unit|module|sprint|phase)\s*#?(\d+)", re.I)
 OPPOSITES = [("at least", "at most"), ("before", "after"), ("minimum", "maximum"), ("more than", "less than")]
 SENTENCE = re.compile(r"(?<!\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.)(?<!\bSept\.)"
-                      r"(?<!\b[A-Z]\.)(?<![\s,.]\.)(?<!\b[A-Z]r\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])[\"')\]*_]*\s+|\n+")
+                      r"(?:(?<![A-Z]\.)|(?<=\d [AP]M\.)|(?<=\d[AP]M\.))(?<![\s,.]\.)(?<!\b[A-Z]r\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])[\"')\]*_]*\s+|\n+")
 
 
 def plain(text):
@@ -149,13 +149,10 @@ def reversed_claim(claim, quote):
     return any(a in claim and a not in quote and b in quote for pair in OPPOSITES for a, b in (pair, pair[::-1]))
 
 
-def mixes_records(claim, text, parts, start, end, need, exact):
+def mixes_records(text, parts, start, end, need, exact):
     """True when a quote takes its value from one sentence and its subject from another that has its own value."""
     inside = [text[a:b] for a, b in parts if start <= a and b <= end]
-    # The 4 in "Lab 4 is due May 5" says which lab, so it does not show where May 5 came from.
-    subject = LABEL.search(claim)
-    facts = exact - {subject[2]} if subject else exact
-    holders = [part for part in inside if any(stated({v}, values(part)) for v in facts or exact)]
+    holders = [part for part in inside if any(stated({v}, values(part)) for v in exact)]
     if not holders:
         return False
     lacking = need - terms(" ".join(holders))
@@ -164,6 +161,44 @@ def mixes_records(claim, text, parts, start, end, need, exact):
     if FIELD.match(holders[-1]) and any(FIELD.match(part) and terms(part) & lacking for part in after):
         return True
     return any(terms(part) & lacking and not stated(values(part), exact) for part in inside if part not in holders)
+
+
+def kind(value):
+    """What a value measures. Only values of one kind can be mistaken for each other."""
+    if re.fullmatch(r"\d+/\d+", value) or value in DAYS or value in MONTHS:
+        return "date"
+    if re.fullmatch(r"[\d:]+[ap]m|\d+:\d+", value):
+        return "time"
+    return value.partition(" ")[2]
+
+
+def takes_from_another(claim, parts, need):
+    """True when "Lab 4 is due May 5" gets May 5 from a sentence about something else.
+
+    Lab 4 must have its own date elsewhere in the quote, and the sentence with
+    May 5 must name another subject. "It is due May 5" does not.
+    """
+    subject = LABEL.search(claim)
+    if not subject:
+        return False
+    name, number = subject[1].lower(), subject[2]
+    own = [part for part in parts if (name, number) in labels(part)]
+    rivals = {kind(v) for part in own for v in values(part) - {number}}
+
+    def foreign(part):
+        if any(n == name and i != number for n, i in labels(part)):
+            return True
+        if re.match(r"\W*(?:\w+\W+){0,2}(?:it|this|that|they|these)\b", part, re.I):
+            return False
+        months = {lexical.stem(word) for m in MONTHS for word in (m, m[:3])} | {lexical.stem(d) for d in DAYS} | {"pm", "am"}
+        words = [t for t in map(lexical.stem, re.findall(r"[a-z]+", part.lower())) if t not in lexical.STOP | months]
+        return bool(words) and words[0] not in need
+
+    for value in values(claim) - {number}:
+        holders = [part for part in parts if stated({value}, values(part))]
+        if kind(value) in rivals and holders and all(part not in own and foreign(part) for part in holders):
+            return True
+    return False
 
 
 def support(claim, question, passages):
@@ -218,7 +253,9 @@ def support(claim, question, passages):
             if negated(claim) != negated(quote) and not (negated(quote) and len(have) > 2.5 * len(need)):
                 continue
             related = len(asked & (have | around)) / max(len(asked), 1)
-            if mixes_records(claim, passage["text"], parts, start, end, need - around, exact - known):
+            inside = [passage["text"][a:b] for a, b in parts if start <= a and b <= end]
+            if mixes_records(passage["text"], parts, start, end, need - around, exact - known) or (
+                    takes_from_another(claim, inside, need)):
                 continue
             score = share + 0.5 * total + 0.3 * related - 0.0006 * len(quote)
             if best is None or score > best[0]:

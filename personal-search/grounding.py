@@ -28,11 +28,11 @@ SMALL = ("zero one two three four five six seven eight nine ten eleven twelve th
          "sixteen seventeen eighteen nineteen twenty").split()
 NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 MONTH = "|".join(f"{m}|{m[:3]}|{m[:4]}" for m in MONTHS)
-DATE = re.compile(rf"\b({MONTH})\b\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?![:\d])"
+DATE = re.compile(rf"\b({MONTH})\b\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!:?\d)"
                   rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({MONTH})\b", re.I)
 SLASHED = re.compile(r"(?<![\w/.])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])(?![\w/])")
 ADDRESS = re.compile(r"\b\d+(?:\.\d+){2,}(?::[\d.]+)*")
-CLOCK = re.compile(r"\b(\d{1,2})(?::(\d\d))?\s*([ap]\.?m\b\.?)|\b(?<![\d.:])(\d{1,2}):(\d\d)\b(?!:)", re.I)
+CLOCK = re.compile(r"\b(\d{1,2})(?::(\d\d))?\s*([ap]\.?m\b\.?)|\b(?<![\d.:])(\d{1,2}):(\d\d)\b(?!:\d)", re.I)
 UNITS = {"%": "percent", "pt": "point", "pts": "point", "sec": "second", "secs": "second", "min": "minute",
          "mins": "minute", "hr": "hour", "hrs": "hour"}
 MEASURE = re.compile(
@@ -97,7 +97,8 @@ def stated(wanted, present):
 def names(text):
     """Identifiers and capitalized words after the start of a sentence."""
     found = set()
-    for sentence in SENTENCE.split(plain(text)):
+    # Dates are checked by value, so the Nov in Nov 13 is not a name.
+    for sentence in SENTENCE.split(DATE.sub("on", plain(text))):
         for i, word in enumerate(re.findall(r"[A-Za-z][\w.+#/-]*\w|[A-Za-z]", sentence)):
             if any(c.isupper() for c in word[1:]) or re.search(r"[_\d/]", word) or (i and word[0].isupper()):
                 found.update(lexical.tokens(word))
@@ -107,6 +108,10 @@ def names(text):
 
 def terms(text):
     text = re.sub(r"\$(?=\d)", "dollar ", plain(text))
+    # Nov 13 and 11/13 use the same words as November 13.
+    text = DATE.sub(lambda m: next(name for name in MONTHS if name.startswith((m[1] or m[4])[:3].lower()))
+                    + " " + (m[2] or m[3]), text)
+    text = SLASHED.sub(lambda m: f"{MONTHS[int(m[1]) - 1]} {int(m[2])}", text)
     return {t for t in lexical.tokens(text) if t not in lexical.STOP and (len(t) > 1 or t.isdigit())}
 
 

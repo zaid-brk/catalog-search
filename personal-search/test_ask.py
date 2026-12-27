@@ -81,6 +81,23 @@ class Grounding(unittest.TestCase):
             question = f"What about the {claim.split()[1]}?"
             self.assertTrue(self.supported(claim, question, text=text), claim)
 
+    def test_dates_in_a_schedule(self):
+        weeks = "Due November 6: Lab 4\nDue November 13: Lab 5\nDue November 20: Lab 6"
+        short = "Nov 6: Lab 4 due. Nov 13: Lab 5 due."
+        for claim, text, right in [
+                ("Lab 5 is due on November 13.", weeks, True), ("Lab 5 is due on November 6.", weeks, False),
+                ("Lab 5 is due on November 20.", weeks, False), ("Lab 5 is due on November 13.", short, True),
+                ("Lab 5 is due on November 6.", short, False), ("Lab 5 is due on Nov 13.", weeks, True),
+                ("Lab 5 is due on November 13.", "Lab 5 due 11/13", True),
+                ("Lab 5 is due on November 13.", "Lab 5 due 10/13", False),
+                ("Lab 5 is due on November 13.", "Lab 4 due 11/13. Lab 5 due 11/20.", False),
+                ("Lab 5 is at 17:00.", "13:30: Lab 4\n17:00: Lab 5", True),
+                ("Lab 5 is at 13:30.", "13:30: Lab 4\n17:00: Lab 5", False),
+                ("Lab 5 is on November 6.", "Lab 5 is November 6:30.", False)]:
+            found = self.supported(claim, "When is lab 5?", text=text)
+            self.assertEqual(bool(found), right, (claim, text))
+        self.assertIsNone(self.supported("Jan teaches lab 5.", "Who teaches lab 5?", text="Kim teaches lab 5."))
+
     def test_sentences(self):
         for text, count in [("It closes at 5 PM. Room 210 closes at 9 PM.", 2), ("We used LRU. It won.", 2),
                             ("Ask J. Smith or Dr. Lee.", 1), ("The U.S. Army and the Ph.D. program.", 1)]:

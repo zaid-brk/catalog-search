@@ -93,7 +93,8 @@ class Grounding(unittest.TestCase):
     def test_dates_stay_with_their_items(self):
         days, items = (6, 13, 20), ("Quiz", "Midterm", "Project proposal")
         for line, gap in [("Due {d}: {x}", "\n"), ("{d}: {x}.", " "), ("- {d}: {x} due", "\n"), ("{x}: {d}", "\n"),
-                          ("The {x} is due {d}.", " "), ("| {x} | {d} |", "\n")]:
+                          ("The {x} is due {d}.", " "), ("| {x} | {d} |", "\n"),
+                          ("{x} {d}", ", ")]:
             for month in ("November", "Nov", "Nov."):
                 text = gap.join(line.format(d=f"{month} {day}", x=item) for day, item in zip(days, items))
                 for i, item in enumerate(items):
@@ -109,6 +110,21 @@ class Grounding(unittest.TestCase):
             self.assertIsNone(self.supported(claim, "What is due?", text=text), claim)
         self.assertTrue(self.supported("The final exam is at 17:00.", "When is the final exam?",
                                        text="13:30: Review\n17:00: Final exam"))
+
+    def test_ordinary_dates_still_pass(self):
+        for claim, text in [
+                ("The exam is at 5 PM.", "The exam is at 5 PM: bring an ID."),
+                ("The exam is on November 6.", "The exam is on November 6: bring an ID."),
+                ("Breakfast is at 8 AM.", "8 AM - 9 AM: Breakfast\n9 AM - 10 AM: Keynote"),
+                ("Homework 3 is due May 5.", "Homework 3 was posted on May 1. Solutions are due May 5."),
+                ("The invoice is due June 30.", "The invoice was sent on June 1. Payment is due June 30."),
+                ("The flight arrives at 1:15 PM.", "The flight departs at 9:30 AM. Arrival is at 1:15 PM."),
+                ("The deadline is November 13.", "The deadline was November 6 but is now November 13."),
+                ("The trip is December 14 to December 18.", "From December 14 through December 18 we are on the trip."),
+                ("The midterm is on October 21 and the final is on December 9.",
+                 "The midterm is on October 21 and the final is on December 9.")]:
+            subject = claim.split(" is ")[0].split(" arrives")[0]
+            self.assertTrue(self.supported(claim, f"When is {subject[0].lower() + subject[1:]}?", text=text), claim)
 
     def test_sentences(self):
         for text, count in [("It closes at 5 PM. Room 210 closes at 9 PM.", 2), ("Closed at 5PM. Go home.", 2),

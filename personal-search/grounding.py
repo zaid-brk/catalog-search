@@ -29,10 +29,11 @@ SMALL = ("zero one two three four five six seven eight nine ten eleven twelve th
 NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 MONTH = "|".join(f"{m}|{m[:3]}|{m[:4]}" for m in MONTHS)
 DATE = re.compile(rf"\b({MONTH})\b\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!:?\d)"
-                  rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({MONTH})\b", re.I)
+                  rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({MONTH})\b(?!\.?\s+\d{{1,2}}\b(?!:?\d))", re.I)
 SLASHED = re.compile(r"(?<![\w/.])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])(?![\w/])")
 ADDRESS = re.compile(r"\b\d+(?:\.\d+){2,}(?::[\d.]+)*")
 CLOCK = re.compile(r"\b(\d{1,2})(?::(\d\d))?\s*([ap]\.?m\b\.?)|\b(?<![\d.:])(\d{1,2}):(\d\d)\b(?!:\d)", re.I)
+HOURS = re.compile(r"\b(?<![\d.:])\d{1,2}:\d\d\b(?!:\d|\s*[ap]\.?m\b)", re.I)
 UNITS = {"%": "percent", "pt": "point", "pts": "point", "sec": "second", "secs": "second", "min": "minute",
          "mins": "minute", "hr": "hour", "hrs": "hour"}
 MEASURE = re.compile(
@@ -41,7 +42,7 @@ MEASURE = re.compile(
     re.I)
 # "Submit by May 5" and "It is due May 5" go on about the subject before them.
 CONTINUES = re.compile(
-    r"\W*(?:(?:\w+\W+){0,2}(?:it|this|that|they|these)|(?:(?:the|please|all|final|your)\s+)*(?:submit|submissions?|turn|hand|"
+    r"\W*(?:(?:\w+\W+){0,3}(?:it|this|that|they|these|now|instead|moved|changed|extended)|(?:(?:the|please|all|final|your)\s+)*(?:submit|submissions?|turn|hand|"
     r"upload|send|bring|read|deadline|due|last|opens?|closes?|starts?|ends?|times?|dates?|when|where|location|place|"
     r"room|reports|work|answers|you|we))\b", re.I)
 FIELD = re.compile(r"[A-Z][\w /]{1,30}:")
@@ -181,13 +182,32 @@ def when(text):
 
 
 def records(text):
-    """Split a schedule such as "Nov 6: Lab 4 Nov 13: Lab 5" before each date. Yields (text, starts with a date)."""
-    starts = [m.start() for pattern in (DATE, SLASHED, CLOCK) for m in pattern.finditer(text)
-              if re.match(r"\s*:(?!\d)", text[m.end():])]
-    edges = sorted({0, *starts, len(text)})
+    """Split a line with several dates so each keeps its own words. Yields (text, whether it reads "date: item")."""
+    starts = []
+    for match in sorted([*DATE.finditer(text), *HOURS.finditer(text)], key=lambda m: m.start()):
+        # In "The exam is on November 6: bring an ID" the subject comes first, so that is not a schedule.
+        if re.match(r"\s*:(?!\d)", text[match.end():]) and (
+                starts or re.fullmatch(r"\W*(?:due|by|on)?\W*", text[:match.start()], re.I)):
+            starts.append(match.start())
+    edges = {0, *starts, len(text)}
+    if not starts:
+        # "Lab 4 Nov 6, Lab 5 Nov 13" ends each part with its date. "Nov 6 to Nov 13" stays whole.
+        ends = [match.end() for match in DATE.finditer(text)]
+        first = DATE.search(text)
+        leads = first and not topic(text[:first.start()])
+        for a, b in zip([match.start() for match in DATE.finditer(text)][1:], ends):
+            if topic(text[b:a]) - {"through", "until", "till", "thru"}:
+                edges.add(a if leads else b)
+    edges = sorted(edges)
     for a, b in zip(edges, edges[1:]):
         if text[a:b].strip():
             yield text[a:b], any(a <= start < b for start in starts)
+
+
+def undated(text):
+    for pattern in (DATE, SLASHED, CLOCK):
+        text = pattern.sub(" ", text)
+    return text
 
 
 def spelled(text):
@@ -196,15 +216,24 @@ def spelled(text):
         [next(name for name in MONTHS if name.startswith((m[1] or m[4])[:3].lower())), str(int(m[2] or m[3]))]), text)
 
 
+def topic(text):
+    """The words of a claim or line, leaving out dates and numbers."""
+    return {term for term in terms(undated(text)) if not term.isdigit()} - set(map(lexical.stem, DAYS)) - {"am", "pm"}
+
+
 def about(claim, text):
-    """Share of a claim's words found in a text, leaving out values. Lab 4 is never about Lab 5."""
+    """Share of a claim's subject found in a text. Lab 4 is never about Lab 5."""
     subject = LABEL.search(claim)
     if subject and (subject[1].lower(), subject[2]) not in labels(text):
         return 0
-    for pattern in (DATE, SLASHED, CLOCK):
-        claim = pattern.sub(" ", claim)
-    need = {term for term in terms(claim) if not term.isdigit()} - {"due", *map(lexical.stem, DAYS)}
-    return len(need & terms(text)) / len(need) if need else 0
+    need = topic(claim) - {"due"}
+    return len(need & topic(text)) / len(need) if need else 0
+
+
+def states(line, claim):
+    """True when a line says everything the claim does. "Lab 4: May 5" can mean due, but "Lab 4 opens May 5" cannot."""
+    missing = topic(claim) - topic(line)
+    return about(claim, line) == 1 and (not missing or not topic(line) - topic(claim))
 
 
 def clause(claim, value):
@@ -217,31 +246,31 @@ def clause(claim, value):
 def dated(claim, quote, passage):
     """Whether the quote ties the claim's dates and times to their subject.
 
-    False when one belongs to something else: its line names another subject,
-    and a line about the right one has its own. True when every date shares
-    a line with its subject. None when neither is certain.
+    False when one comes from a line about something else, and the right line
+    says the same thing with its own date. True when every date shares a line
+    with its subject. None when neither is certain.
     """
     lines = [text for a, b in sentences(passage) for text, _ in records(passage[a:b])]
     wanted, clear = when(claim), True
     for value in wanted:
-        topic = clause(claim, value)
+        part = clause(claim, value)
+        rivals = [line for line in lines if states(line, part) and not stated({value}, when(line))
+                  and any(kind(v) == kind(value) for v in when(line))]
         for sentence in (quote[a:b] for a, b in sentences(quote)):
             for text, scheduled in records(sentence):
                 if not stated({value}, values(text)):
                     continue
-                share = about(topic, text)
-                sure = share >= 0.5 and len(when(text)) == 1
-                clear = clear and sure
-                if scheduled and not sure:
+                # A date alone on its line could go with the line above or below.
+                if not topic(text) and len({v for v in when(quote) if kind(v) == kind(value)}) > 1:
                     return False
-                subject = LABEL.search(topic)
-                other = subject and any(name == subject[1].lower() for name, _ in labels(text)) and not share
-                if CONTINUES.match(text) and not other:
-                    continue
-                for line in lines:
-                    own = {v for v in when(line) if kind(v) == kind(value)}
-                    if about(topic, line) > share and about(topic, line) >= 0.5 and own and not stated({value}, own):
-                        return False
+                share, same = about(part, text), sum(kind(v) == "date" for v in when(text))
+                clear = clear and share >= 0.5 and same == 1
+                if scheduled and (share < 0.5 or same > 1 or any(about(part, line) > share for line in lines)):
+                    return False
+                subject = LABEL.search(part)
+                other = subject and not share and any(name == subject[1].lower() for name, _ in labels(text))
+                if rivals and share < 1 and (other or not CONTINUES.match(text)):
+                    return False
     return bool(wanted) and clear or None
 
 
@@ -275,15 +304,16 @@ def support(claim, question, passages):
             quote = passage["text"][start:end]
             if DIRECTIVE.search(quote):
                 continue
+            if not stated(exact, values(quote) | known) or reversed_claim(claim, quote):
+                continue
             tied = dated(claim, quote, passage["text"])
             if tied is False:
                 continue
             # Nov 13 is the same as November 13, once it is clear what the date is for.
-            write = spelled if tied else str
+            # Jan and April can also be people.
+            write = spelled if tied and not {m[:n] for m in MONTHS for n in (3, 9)} & topic(claim) else str
             need, named, asked = terms(write(claim)) - DENIALS, names(write(claim)), terms(write(question))
             have = terms(write(quote))
-            if not stated(exact, values(quote) | known) or reversed_claim(claim, quote):
-                continue
             if not named <= have | around | asked:
                 continue
             # The question may supply the subject, but not the answer.

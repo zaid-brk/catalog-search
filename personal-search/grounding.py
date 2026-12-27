@@ -45,8 +45,8 @@ MEASURE = re.compile(
 # "Submit by May 5" and "It is due May 5" go on about the subject before them.
 UPDATED = re.compile(
     r"\b(?:new|now|updated?|corrections?|corrected|extensions?|extended|extends?|moved|moves|postponed|rescheduled|changed|"
-    r"revised|delayed|pushed|deadline|instead|until|due date)\b", re.I)
-CHANGED = re.compile(r"\b(?:now|updated?|corrections?|extensions?|extended|moved|postponed|rescheduled|changed|instead)\b", re.I)
+    r"revised|edit|actually|delayed|pushed|deadline|instead|until|due date)\b", re.I)
+CHANGED = re.compile(r"\b(?:now|updated?|corrections?|extensions?|extended|moved|postponed|rescheduled|changed|instead|edit|actually)\b", re.I)
 CONTINUES = re.compile(
     r"\W*(?:(?:\w+\W+){0,3}(?:it|this|that|they|these|now|instead|moved|changed|extended)|"
     r"(?:(?:the|please|all|final|your)\s+)*(?:submit|submissions?|turn|hand|"
@@ -57,7 +57,7 @@ LABEL = re.compile(r"\b(lab|homework|hw|chapter|exam|midterm|quiz|week|project|p
                    r"lecture|figure|table|question|assignment|unit|module|sprint|phase)\s*#?(\d+)", re.I)
 OPPOSITES = [("at least", "at most"), ("before", "after"), ("minimum", "maximum"), ("more than", "less than")]
 SENTENCE = re.compile(r"(?<!\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.)(?<!\bSept\.)"
-                      r"(?:(?<![A-Z]\.)|(?<=\d [AP]M\.)|(?<=\d[AP]M\.))(?<![\s,.]\.)(?<!\b[A-Z]r\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])[\"')\]*_]*\s+|\n+")
+                      r"(?<![A-Z]\.)(?<![\s,.]\.)(?<!\b[A-Z]r\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])[\"')\]*_]*\s+|\n+")
 
 
 def plain(text):
@@ -241,7 +241,7 @@ def about(claim, text):
     return len(need & topic(text)) / len(need) if need else 0
 
 
-NEWS = topic("new now note update correction correct extension extend move change revise postpone reschedule delay push "
+NEWS = topic("new now edit actually moved back note update correction correct extension extend move change revise postpone reschedule delay push "
              "deadline due date everyone until instead")
 
 
@@ -259,7 +259,9 @@ def clause(claim, value):
 
 @lru_cache(64)
 def lines(passage):
-    return [record for a, b in sentences(passage) for record in records(passage[a:b])]
+    # "Closes at 5 PM. Room 210" is two lines here, so that each keeps its own time.
+    return [record for a, b in sentences(passage)
+            for part in re.split(r"(?<=[AP]M\.)\s+(?=[A-Z])", passage[a:b]) for record in records(part)]
 
 
 @lru_cache(64)
@@ -329,7 +331,6 @@ def support(claim, question, passages):
     other words must too, and the quote must not reverse or disown the claim.
     """
     need, exact = terms(claim) - DENIALS, values(claim)
-    named = names(claim)
     asked = terms(question)
     # Repeating the question is only an answer when it asked yes or no.
     if not need or need <= asked and not YES_NO.search(question):
@@ -360,17 +361,17 @@ def support(claim, question, passages):
             # Nov 13 is the same as November 13, once it is clear what the date is for.
             # Jan and April can also be people.
             write = spelled if tied and not {m[:n] for m in MONTHS for n in (3, 9)} & topic(claim) else str
-            need, named, asked = terms(write(claim)) - DENIALS, names(write(claim)), terms(write(question))
+            needed, titles, topics = terms(write(claim)) - DENIALS, names(write(claim)), terms(write(question))
             have = terms(write(quote))
-            if not named <= have | around | asked:
+            if not titles <= have | around | topics:
                 continue
             # The question may supply the subject, but not the answer.
-            fresh = need - asked
-            evidence = fresh or need - around or need
+            fresh = needed - topics
+            evidence = fresh or needed - around or needed
             share = len(evidence & have) / len(evidence)
             if not fresh and share < 0.8:
                 continue
-            total = len(need & (have | around)) / len(need)
+            total = len(needed & (have | around)) / len(needed)
             if share < 0.6 or total < 0.6:
                 continue
             before = passage["text"][parts[i - 1][0]:start] if i else passage["before"] + "\n" + passage["context"]
@@ -378,10 +379,10 @@ def support(claim, question, passages):
             if not WARNING.search(claim) and (
                     any(WARNING.search(part) for part in (before[-200:], quote)) or CONDITION.match(after)):
                 continue
-            if negated(claim) != negated(quote) and not (negated(quote) and len(have) > 2.5 * len(need)):
+            if negated(claim) != negated(quote) and not (negated(quote) and len(have) > 2.5 * len(needed)):
                 continue
-            related = len(asked & (have | around)) / max(len(asked), 1)
-            if mixes_records(passage["text"], parts, start, end, need - around, exact - known):
+            related = len(topics & (have | around)) / max(len(topics), 1)
+            if mixes_records(passage["text"], parts, start, end, needed - around, exact - known):
                 continue
             score = share + 0.5 * total + 0.3 * related - 0.0006 * len(quote)
             if best is None or score > best[0]:

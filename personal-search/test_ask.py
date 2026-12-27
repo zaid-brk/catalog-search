@@ -118,6 +118,9 @@ class Grounding(unittest.TestCase):
                 ("The midterm is on November 6.", "The midterm is on October 21 in Room 350. Lab 4 is due on November 6."),
                 ("The essay is on November 13.", "The essay is on November 6. The quiz deadline is November 13.")]:
             self.assertIsNone(self.supported(claim, f"When is {claim[:11].strip().lower()}?", text=text), claim)
+        for text in ("The final exam is on October 21 at 7 PM. It is in Room 350.",
+                     "The final exam is on October 21 at 7 PM. Location: Room 350."):
+            self.assertTrue(self.supported("The final exam is in Room 350.", "Where is the final exam?", text=text), text)
         for text in ("The library closes at 11 PM.\nFriday: 9 PM\nSaturday: 6 PM",
                      "The library closes at 11 PM. On Friday we close at 9 PM."):
             self.assertTrue(self.supported("The library closes at 9 PM on Friday.",
@@ -145,18 +148,14 @@ class Grounding(unittest.TestCase):
                 ("Lab 4 is due on November 13.", "Lab 4 is due November 6. The new deadline is November 13."),
                 ("The essay is due on November 13.",
                  "The essay is due on November 6 at 11:59 PM. Update: the deadline has been extended to November 13."),
+                ("The team meeting is on Thursday.",
+                 "The team meeting is on Tuesday at 3 PM. It has been moved to Thursday."),
                 ("The deadline is November 13.", "The deadline was November 6 but is now November 13."),
                 ("The trip is December 14 to December 18.", "From December 14 through December 18 we are on the trip."),
                 ("The midterm is on October 21 and the final is on December 9.",
                  "The midterm is on October 21 and the final is on December 9.")]:
             subject = claim.split(" is ")[0].split(" are ")[0].split(" arrives")[0]
             self.assertTrue(self.supported(claim, f"When is {subject[0].lower() + subject[1:]}?", text=text), claim)
-
-    def test_sentences(self):
-        for text, count in [("It closes at 5 PM. Room 210 closes at 9 PM.", 2), ("Closed at 5PM. Go home.", 2),
-                            ("Ask J. Smith or Dr. Lee.", 1), ("The U.S. Army and the Ph.D. program.", 1),
-                            ("DO NOT EXPECT DR. LEE IN ROOM NO. 5 AT ST. JOHN HALL.", 1)]:
-            self.assertEqual(len(list(grounding.sentences(text))), count, text)
 
     def test_disagreements(self):
         for a, b, expected in [

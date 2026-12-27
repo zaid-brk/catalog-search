@@ -29,7 +29,7 @@ SMALL = ("zero one two three four five six seven eight nine ten eleven twelve th
 NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 MONTH = "|".join(f"{m}|{m[:3]}|{m[:4]}" for m in MONTHS)
 DATE = re.compile(rf"\b({MONTH})\b\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!:?\d)"
-                  rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({MONTH})\b(?!\.?\s+\d{{1,2}}\b(?!:?\d))", re.I)
+                  rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({MONTH})\b(?!\.?\s+\d{{1,2}}\b(?!:?\d|\s*[ap]\.?m\b))", re.I)
 SLASHED = re.compile(r"(?<![\w/.])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])(?![\w/])")
 ADDRESS = re.compile(r"\b\d+(?:\.\d+){2,}(?::[\d.]+)*")
 CLOCK = re.compile(r"\b(\d{1,2})(?::(\d\d))?\s*([ap]\.?m\b\.?)|\b(?<![\d.:])(\d{1,2}):(\d\d)\b(?!:\d)", re.I)
@@ -42,7 +42,8 @@ MEASURE = re.compile(
     re.I)
 # "Submit by May 5" and "It is due May 5" go on about the subject before them.
 CONTINUES = re.compile(
-    r"\W*(?:(?:\w+\W+){0,3}(?:it|this|that|they|these|now|instead|moved|changed|extended)|(?:(?:the|please|all|final|your)\s+)*(?:submit|submissions?|turn|hand|"
+    r"\W*(?:(?:\w+\W+){0,3}(?:it|this|that|they|these|now|instead|moved|changed|extended)|"
+    r"(?:(?:the|please|all|final|your)\s+)*(?:submit|submissions?|turn|hand|"
     r"upload|send|bring|read|deadline|due|last|opens?|closes?|starts?|ends?|times?|dates?|when|where|location|place|"
     r"room|reports|work|answers|you|we))\b", re.I)
 FIELD = re.compile(r"[A-Z][\w /]{1,30}:")
@@ -230,10 +231,9 @@ def about(claim, text):
     return len(need & topic(text)) / len(need) if need else 0
 
 
-def states(line, claim):
-    """True when a line says everything the claim does. "Lab 4: May 5" can mean due, but "Lab 4 opens May 5" cannot."""
-    missing = topic(claim) - topic(line)
-    return about(claim, line) == 1 and (not missing or not topic(line) - topic(claim))
+def extra(claim, text):
+    """Words a line adds to a claim. "A draft of the essay" or "Lab 4 opens" may be about something else."""
+    return topic(text) - topic(claim) - {"due"}
 
 
 def clause(claim, value):
@@ -246,26 +246,29 @@ def clause(claim, value):
 def dated(claim, quote, passage):
     """Whether the quote ties the claim's dates and times to their subject.
 
-    False when one comes from a line about something else, and the right line
-    says the same thing with its own date. True when every date shares a line
-    with its subject. None when neither is certain.
+    False when one comes from a line about something else, and another line
+    says just what the claim does with its own date. True when every date shares
+    a line with its subject. None when neither is certain.
     """
-    lines = [text for a, b in sentences(passage) for text, _ in records(passage[a:b])]
+    lines = [(text, scheduled) for a, b in sentences(passage) for text, scheduled in records(passage[a:b])]
     wanted, clear = when(claim), True
     for value in wanted:
         part = clause(claim, value)
-        rivals = [line for line in lines if states(line, part) and not stated({value}, when(line))
-                  and any(kind(v) == kind(value) for v in when(line))]
+        # "Opens March 3 and closes April 9" states both dates, so neither rules out the other.
+        rivals = [line for line, _ in lines if about(part, line) == 1 and not extra(part, line)
+                  and not re.search(r"\b(?:was|were|originally)\b", line, re.I)
+                  and any(kind(v) == kind(value) for v in when(line))
+                  and not any(stated({v}, when(line)) and clause(claim, v) == part for v in wanted)]
+        fit = lambda line: (about(part, line), -len(extra(part, line)))
         for sentence in (quote[a:b] for a, b in sentences(quote)):
             for text, scheduled in records(sentence):
                 if not stated({value}, values(text)):
                     continue
-                # A date alone on its line could go with the line above or below.
-                if not topic(text) and len({v for v in when(quote) if kind(v) == kind(value)}) > 1:
-                    return False
                 share, same = about(part, text), sum(kind(v) == "date" for v in when(text))
-                clear = clear and share >= 0.5 and same == 1
-                if scheduled and (share < 0.5 or same > 1 or any(about(part, line) > share for line in lines)):
+                clear = clear and share >= 0.5 and same == 1 and (share == 1 or not rivals) and (
+                    "due" not in topic(part) - topic(text) or not extra(part, text))
+                if scheduled and (share < 0.5 or same > 1 or
+                                  any(also and fit(line) > fit(text) for line, also in lines)):
                     return False
                 subject = LABEL.search(part)
                 other = subject and not share and any(name == subject[1].lower() for name, _ in labels(text))

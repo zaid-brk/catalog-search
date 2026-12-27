@@ -116,7 +116,9 @@ class Grounding(unittest.TestCase):
             self.assertIsNone(self.supported("Lab 4 is due on November 6.", "When is lab 4 due?", text=text), text)
         for claim, text in [
                 ("The midterm is on November 6.", "The midterm is on October 21 in Room 350. Lab 4 is due on November 6."),
-                ("The essay is on November 13.", "The essay is on November 6. The quiz deadline is November 13.")]:
+                ("The essay is on November 13.", "The essay is on November 6. The quiz deadline is November 13."),
+                ("The essay is on November 13.",
+                 "The essay is on November 6 at 5 PM. The deadline for the quiz is November 13.")]:
             self.assertIsNone(self.supported(claim, f"When is {claim[:11].strip().lower()}?", text=text), claim)
         for text in ("The final exam is on October 21 at 7 PM. It is in Room 350.",
                      "The final exam is on October 21 at 7 PM. Location: Room 350."):
@@ -148,6 +150,10 @@ class Grounding(unittest.TestCase):
                 ("Lab 4 is due on November 13.", "Lab 4 is due November 6. The new deadline is November 13."),
                 ("The essay is due on November 13.",
                  "The essay is due on November 6 at 11:59 PM. Update: the deadline has been extended to November 13."),
+                ("Lab 4 is due on November 13.",
+                 "Lab 4 is due on November 6. Professor Smith pushed the deadline to November 13."),
+                ("The essay is due on November 13.", "The essay is due on November 6 at 11:59 PM. "
+                 "Because of the outage, everyone has until November 13."),
                 ("The team meeting is on Thursday.",
                  "The team meeting is on Tuesday at 3 PM. It has been moved to Thursday."),
                 ("The deadline is November 13.", "The deadline was November 6 but is now November 13."),

@@ -46,7 +46,15 @@ MEASURE = re.compile(
 UPDATED = re.compile(
     r"\b(?:new|now|updated?|corrections?|corrected|extensions?|extended|extends?|moved|moves|postponed|rescheduled|changed|"
     r"revised|edit|actually|delayed|pushed|deadline|instead|until|due date)\b", re.I)
-CHANGED = re.compile(r"\b(?:now|updated?|corrections?|extensions?|extended|moved|postponed|rescheduled|changed|instead|edit|actually)\b", re.I)
+# "The deadline was pushed to November 13" is about whatever came before. "The quiz deadline" is not.
+CHANGED = re.compile(
+    r"\b(?:now|updated?|correct(?:ed|ions?)?|extend(?:ed|s)?|extensions?|moved?|push(?:ed|es)?|postponed?|delayed?|reschedul\w+|"
+    r"revised?|changed?|instead|edit|actually|(?:ha[sd]|have|got) until|it|"
+    r"(?:the|a|new|this|our|your|final|due)\s+(?:deadline|date|due date))\b", re.I)
+OWNED = re.compile(
+    r"\b(?!(?:the|an?|new|old|final|correct|current|original|extended|revised|updated|this|that|our|your|its|due|submission)\b)"
+    r"[a-z]\w*\s+(?:deadline|due date)\b|\b(?:deadline|date|extension)\s+(?:for|of|on)\s+(?!it\b|this\b|that\b|\d|"
+    rf"(?:{MONTH}|{'|'.join(DAYS)})\b)", re.I)
 CONTINUES = re.compile(
     r"\W*(?:(?:\w+\W+){0,3}(?:it|this|that|they|these|now|instead|moved|changed|extended)|"
     r"(?:(?:the|please|all|final|your)\s+)*(?:submit|submissions?|turn|hand|"
@@ -250,6 +258,19 @@ def extra(claim, text):
     return topic(text) - topic(claim) - {"due"}
 
 
+def names_item(claim, text):
+    """True for "The midterm is on May 5" or "Midterm: May 5", but not "The dean gave us more time, until May 5"."""
+    text = re.sub(r"^\W*(?:(?:and|but|on|by|at)\b\W*)*", "", DATE.sub(" @ ", CLOCK.sub(" @ ", text)), flags=re.I)
+    verbs = topic(claim)
+    words = re.findall(r"[\w'@]+|[:|,;]", text)[:7]
+    for i, word in enumerate(words):
+        if word in ",;" or word == "@" and i and words[i - 1].lower() in ("until", "of", "to", "through", "by"):
+            return False
+        if word in "@:|" or i and (word.lower() in ("is", "are", "was", "were", "will", "due") or terms(word) & verbs):
+            return i > 0
+    return False
+
+
 def clause(claim, value):
     """The part of a claim that states a value: "lab 4 is due May 5" in "Lab 3 is due May 1 and lab 4 is due May 5"."""
     parts = re.split(r"\s*(?:[;,]|\band\b|\bbut\b)\s+", claim)
@@ -318,7 +339,8 @@ def dated(claim, quote, passage):
                 return False
             subject = LABEL.search(part)
             other = subject and not share and any(name == subject[1].lower() for name, _ in labels(text))
-            follows = not more - NEWS or CONTINUES.match(text) or CHANGED.search(text)
+            follows = not more - NEWS or not OWNED.search(text) and (
+                not names_item(part, text) or CONTINUES.match(text) or CHANGED.search(text))
             if share < 1 and (other or not follows) and rivals(claim, value, passage):
                 return False
     return bool(wanted) and clear or None

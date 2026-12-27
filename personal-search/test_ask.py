@@ -94,8 +94,9 @@ class Grounding(unittest.TestCase):
         days, items = (6, 13, 20), ("Quiz", "Midterm", "Project proposal")
         for line, gap in [("Due {d}: {x}", "\n"), ("{d}: {x}.", " "), ("- {d}: {x} due", "\n"), ("{x}: {d}", "\n"),
                           ("The {x} is due {d}.", " "), ("| {x} | {d} |", "\n"),
-                          ("{x} {d}", ", ")]:
-            for month in ("November", "Nov", "Nov."):
+                          ("{x} {d}", ", "), ("{x}\n{d}", "\n"), ("{d}\n{x}", "\n")]:
+            # A short date alone on its line is declined.
+            for month in ("November", "Nov", "Nov.") if line not in ("{x}\n{d}", "{d}\n{x}") else ("November",):
                 text = gap.join(line.format(d=f"{month} {day}", x=item) for day, item in zip(days, items))
                 for i, item in enumerate(items):
                     for j, day in enumerate(days):
@@ -111,6 +112,16 @@ class Grounding(unittest.TestCase):
             self.assertIsNone(self.supported(claim, "What is due?", text=text), claim)
         self.assertIsNone(self.supported("Lab 5 is due on November 6.", "When is lab 5 due?",
                                          text="Lab 5 opens Nov 6, due Nov 13"))
+        for text in ("Lab 4 is due Nov 6. The new deadline is Nov 13.", "Lab 4 was due Nov 6 but is now due Nov 13."):
+            self.assertIsNone(self.supported("Lab 4 is due on November 6.", "When is lab 4 due?", text=text), text)
+        for claim, text in [
+                ("The midterm is on November 6.", "The midterm is on October 21 in Room 350. Lab 4 is due on November 6."),
+                ("The essay is on November 13.", "The essay is on November 6. The quiz deadline is November 13.")]:
+            self.assertIsNone(self.supported(claim, f"When is {claim[:11].strip().lower()}?", text=text), claim)
+        for text in ("The library closes at 11 PM.\nFriday: 9 PM\nSaturday: 6 PM",
+                     "The library closes at 11 PM. On Friday we close at 9 PM."):
+            self.assertTrue(self.supported("The library closes at 9 PM on Friday.",
+                                           "When does the library close on Friday?", text=text), text)
         self.assertTrue(self.supported("The library closes at 9 PM on Friday.", "When does the library close on Friday?",
                                        text="Library hours\nMonday: 8 AM to 11 PM\nFriday: 8 AM to 9 PM"))
         self.assertTrue(self.supported("The final exam is at 17:00.", "When is the final exam?",
@@ -131,6 +142,9 @@ class Grounding(unittest.TestCase):
                 ("The essay is due December 1.",
                  "The essay was due November 10, but the professor gave everyone until December 1."),
                 ("The visit is on June 5.", "The visit is on 5 June 10 AM."),
+                ("Lab 4 is due on November 13.", "Lab 4 is due November 6. The new deadline is November 13."),
+                ("The essay is due on November 13.",
+                 "The essay is due on November 6 at 11:59 PM. Update: the deadline has been extended to November 13."),
                 ("The deadline is November 13.", "The deadline was November 6 but is now November 13."),
                 ("The trip is December 14 to December 18.", "From December 14 through December 18 we are on the trip."),
                 ("The midterm is on October 21 and the final is on December 9.",

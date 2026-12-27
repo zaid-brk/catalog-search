@@ -1,5 +1,6 @@
 """Check generated claims against literal source text. The model never certifies itself."""
 import re
+from functools import lru_cache
 import unicodedata
 
 import numpy as np
@@ -34,6 +35,7 @@ SLASHED = re.compile(r"(?<![\w/.])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])(?![\w/
 ADDRESS = re.compile(r"\b\d+(?:\.\d+){2,}(?::[\d.]+)*")
 CLOCK = re.compile(r"\b(\d{1,2})(?::(\d\d))?\s*([ap]\.?m\b\.?)|\b(?<![\d.:])(\d{1,2}):(\d\d)\b(?!:\d)", re.I)
 HOURS = re.compile(r"\b(?<![\d.:])\d{1,2}:\d\d\b(?!:\d|\s*[ap]\.?m\b)", re.I)
+PAST = re.compile(r"\b(?:was|were|originally)\b", re.I)
 UNITS = {"%": "percent", "pt": "point", "pts": "point", "sec": "second", "secs": "second", "min": "minute",
          "mins": "minute", "hr": "hour", "hrs": "hour"}
 MEASURE = re.compile(
@@ -41,6 +43,10 @@ MEASURE = re.compile(
     r"seconds?|secs?|ms|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|pages?|bytes?|[kmg]i?b|mg|kg|g|ml|cm|mm|km)\b))?",
     re.I)
 # "Submit by May 5" and "It is due May 5" go on about the subject before them.
+UPDATED = re.compile(
+    r"\b(?:new|now|updated?|corrections?|corrected|extensions?|extended|extends?|moved|moves|postponed|rescheduled|changed|"
+    r"revised|delayed|pushed|deadline|instead|until|due date)\b", re.I)
+CHANGED = re.compile(r"\b(?:now|updated?|corrections?|extensions?|extended|moved|postponed|rescheduled|changed|instead)\b", re.I)
 CONTINUES = re.compile(
     r"\W*(?:(?:\w+\W+){0,3}(?:it|this|that|they|these|now|instead|moved|changed|extended)|"
     r"(?:(?:the|please|all|final|your)\s+)*(?:submit|submissions?|turn|hand|"
@@ -167,6 +173,9 @@ def mixes_records(text, parts, start, end, need, exact):
     after = [text[a:b] for a, b in parts if a > start and text[a:b] not in inside[:inside.index(holders[-1]) + 1]]
     if FIELD.match(holders[-1]) and any(FIELD.match(part) and terms(part) & lacking for part in after):
         return True
+    # "The new deadline is November 13" names nothing else, so it updates what came before.
+    if UPDATED.search(holders[-1]) and not topic(holders[-1]) - need - NEWS:
+        return False
     return any(terms(part) & lacking and not stated(values(part), exact) for part in inside if part not in holders)
 
 
@@ -217,6 +226,7 @@ def spelled(text):
         [next(name for name in MONTHS if name.startswith((m[1] or m[4])[:3].lower())), str(int(m[2] or m[3]))]), text)
 
 
+@lru_cache(4096)
 def topic(text):
     """The words of a claim or line, leaving out dates and numbers."""
     return {term for term in terms(undated(text)) if not term.isdigit()} - set(map(lexical.stem, DAYS)) - {"am", "pm"}
@@ -231,6 +241,10 @@ def about(claim, text):
     return len(need & topic(text)) / len(need) if need else 0
 
 
+NEWS = topic("new now note update correction correct extension extend move change revise postpone reschedule delay push "
+             "deadline due date everyone until instead")
+
+
 def extra(claim, text):
     """Words a line adds to a claim. "A draft of the essay" or "Lab 4 opens" may be about something else."""
     return topic(text) - topic(claim) - {"due"}
@@ -243,6 +257,37 @@ def clause(claim, value):
     return part if LABEL.match(part) or re.match(r"the\b|[A-Z]", part) else claim
 
 
+@lru_cache(64)
+def lines(passage):
+    return [record for a, b in sentences(passage) for record in records(passage[a:b])]
+
+
+@lru_cache(64)
+def pairs(passage):
+    """Match items to dates when they take turns on separate lines."""
+    texts = [text for text, _ in lines(passage)]
+    bare = [bool(when(text)) and not topic(text) for text in texts]
+    if len(texts) < 4 or bare[0] == bare[-1]:
+        return []
+    step = 1 if bare[-1] else -1
+    return [(texts[i - step], texts[i]) for i, date in enumerate(bare) if date and not bare[i - step]]
+
+
+@lru_cache(256)
+def rivals(claim, value, passage):
+    """Lines that say just what the claim does, with another date."""
+    part, wanted = clause(claim, value), when(claim)
+    # Hours for the whole week do not rule out other hours on Sunday.
+    days = {v for v in wanted if v in DAYS} if kind(value) == "time" else set()
+    return [line for line, _ in lines(passage) if about(part, line) == 1
+            # Where it is does not matter: "The midterm is on October 21 in Room 350."
+            and not extra(part, re.sub(r"\b(?:in|at)\s.*", " ", line, flags=re.I | re.S))
+            and not PAST.search(line) and stated(days, when(line))
+            and any(kind(v) == kind(value) for v in when(line))
+            # "Opens March 3 and closes April 9" states both dates, so neither rules out the other.
+            and not any(stated({v}, when(line)) and clause(claim, v) == part for v in wanted)]
+
+
 def dated(claim, quote, passage):
     """Whether the quote ties the claim's dates and times to their subject.
 
@@ -250,30 +295,30 @@ def dated(claim, quote, passage):
     says just what the claim does with its own date. True when every date shares
     a line with its subject. None when neither is certain.
     """
-    lines = [(text, scheduled) for a, b in sentences(passage) for text, scheduled in records(passage[a:b])]
     wanted, clear = when(claim), True
     for value in wanted:
         part = clause(claim, value)
-        # "Opens March 3 and closes April 9" states both dates, so neither rules out the other.
-        rivals = [line for line, _ in lines if about(part, line) == 1 and not extra(part, line)
-                  and not re.search(r"\b(?:was|were|originally)\b", line, re.I)
-                  and any(kind(v) == kind(value) for v in when(line))
-                  and not any(stated({v}, when(line)) and clause(claim, v) == part for v in wanted)]
         fit = lambda line: (about(part, line), -len(extra(part, line)))
-        for sentence in (quote[a:b] for a, b in sentences(quote)):
-            for text, scheduled in records(sentence):
-                if not stated({value}, values(text)):
-                    continue
-                share, same = about(part, text), sum(kind(v) == "date" for v in when(text))
-                clear = clear and share >= 0.5 and same == 1 and (share == 1 or not rivals) and (
-                    "due" not in topic(part) - topic(text) or not extra(part, text))
-                if scheduled and (share < 0.5 or same > 1 or
-                                  any(also and fit(line) > fit(text) for line, also in lines)):
-                    return False
-                subject = LABEL.search(part)
-                other = subject and not share and any(name == subject[1].lower() for name, _ in labels(text))
-                if rivals and share < 1 and (other or not CONTINUES.match(text)):
-                    return False
+        # A later line may replace this date.
+        clear = clear and not any(UPDATED.search(line) and when(line) and not stated({value}, when(line))
+                                  for line, _ in lines(passage))
+        mine = [stated({value}, when(date)) for item, date in pairs(passage) if about(part, item) == 1]
+        if mine and not any(mine) and any(stated({value}, when(date)) for _, date in pairs(passage)):
+            return False
+        for text, scheduled in lines(quote):
+            if not stated({value}, values(text)):
+                continue
+            share, same, more = about(part, text), sum(kind(v) == "date" for v in when(text)), extra(part, text)
+            clear = clear and share >= 0.5 and same == 1 and (share == 1 or not more) and not PAST.search(text) and (
+                "due" not in topic(part) - topic(text) or not more)
+            if scheduled and (share < 0.5 or same > 1 or
+                              any(also and fit(line) > fit(text) for line, also in lines(passage))):
+                return False
+            subject = LABEL.search(part)
+            other = subject and not share and any(name == subject[1].lower() for name, _ in labels(text))
+            follows = not more - NEWS or CONTINUES.match(text) or CHANGED.search(text)
+            if share < 1 and (other or not follows) and rivals(claim, value, passage):
+                return False
     return bool(wanted) and clear or None
 
 

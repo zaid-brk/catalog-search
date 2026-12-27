@@ -16,6 +16,7 @@ import search
 QUESTION = "When is my operating systems assignment due?"
 QUOTE = "The operating systems assignment is due November 18 at 11:59 PM."
 PDF = "Assignment 4.pdf"
+TERM = "The midterm is on October 21 in Room 350. Lab 4 is due on November 6 at 11:59 pm."
 
 
 def says(*claims):
@@ -63,15 +64,104 @@ class Grounding(unittest.TestCase):
                 ("Bring at most 3 guests.", "Bring at least 3 guests."),
                 ("The lab meets in Hall 350.", "Meeting place: Hall 350\nMeeting type: LAB\nMeeting place: Hall 596"),
                 ("The exam is May 5.", "Chapter 5 may be on the exam."), ("No, you're not!", "NO, YOU'RE NOT!"),
+                # The 4 in Lab 4 is part of its name, so it must not vouch for the midterm's date.
+                ("Lab 4 is due on October 21.", TERM), ("Exam 2 is on March 3.", "Exam 1 is on March 3. Exam 2 is on April 9."),
+                ("Chapter 5 is due on Friday.", "The essay is due on Friday. Chapter 5 is due on Monday."),
+                ("Room 210 closes at 5 PM.", "The office closes at 5 PM. Room 210 closes at 9 PM."),
                 ("Use 10.0.0.1:80:10.0.0.1:80.", "Use port 80 and bind 10.0.0.1."),
                 ("Dana is the treasurer.", "Dana was the treasurer until 2023.")]:
             self.assertIsNone(self.supported(claim, "What does it say?", text=text), claim)
         for claim, text in [
+                ("Lab 4 is due on November 6 at 11:59 pm.", TERM), ("Lab 4 is due on November 6.", "Lab 4\nDue November 6"),
+                ("Lab 4 is due on November 6.", "Lab 4: due November 6"),
+                ("The midterm is on October 21 and lab 4 is due on November 6.", TERM),
+                # The item's own line can hold other numbers, and "it" can carry the subject on.
+                ("Homework 2 is due May 1.", "Homework 2 (20 points)\nDue May 1"),
+                ("Lab 4 is worth 20 points.", "Lab 4 is due May 5. It is worth 20 points."),
+                ("Exam 1 is in Room 210.", "Exam 1 is on March 3 at 9:00 AM. It is in Room 210."),
+                ("Homework 2 is due May 1.", "Homework 2 covers chapters 3 and 4. It is due May 1."),
+                ("Lab 4 is due May 5.", "Lab 4 opens May 1. It is due May 5."),
+                ("Lab 4 is due May 5.", "Lab 4 (released May 1)\nDeadline: May 5"),
+                ("Lab 3 is due May 1 and lab 4 is due May 5.", "Lab 3 is due May 1. Lab 4 is due May 5."),
+                ("The 1-byte buffer took 20 seconds.", "The 1-byte buffer took 20 seconds. The 4-byte buffer took 5 seconds."),
                 ("The essay is due December 1.", "Essay due Dec. 1, 2026"), ("The room opens at 5 PM.", "Room opens 5:00 p.m."),
                 ("The timer is 60 seconds.", "A 60-second timer"), ("The fee is 20 dollars.", "The fee is $20."),
                 ("The trip is in December.", "The trip is December 14.")]:
             question = f"What about the {claim.split()[1]}?"
             self.assertTrue(self.supported(claim, question, text=text), claim)
+
+    def test_dates_stay_with_their_items(self):
+        days, items = (6, 13, 20), ("Quiz", "Midterm", "Project proposal")
+        for line, gap in [("Due {d}: {x}", "\n"), ("{d}: {x}.", " "), ("- {d}: {x} due", "\n"), ("{x}: {d}", "\n"),
+                          ("The {x} is due {d}.", " "), ("| {x} | {d} |", "\n"),
+                          ("{x} {d}", ", "), ("{x}\n{d}", "\n"), ("{d}\n{x}", "\n")]:
+            # A short date alone on its line is declined.
+            for month in ("November", "Nov", "Nov.") if line not in ("{x}\n{d}", "{d}\n{x}") else ("November",):
+                text = gap.join(line.format(d=f"{month} {day}", x=item) for day, item in zip(days, items))
+                for i, item in enumerate(items):
+                    for j, day in enumerate(days):
+                        found = self.supported(f"The {item.lower()} is due on November {day}.",
+                                               f"When is the {item.lower()} due?", text=text)
+                        self.assertEqual(bool(found), i == j, (item, day, text))
+        for claim, text in [
+                ("Lab 3 is due May 5 and lab 4 is due May 1.", "Lab 3 is due May 1. Lab 4 is due May 5."),
+                ("The office opens on November 6.", "The office opens on Oct 21. Room 210 opens on Nov 6."),
+                ("The final exam is at 13:30.", "13:30: Review\n17:00: Final exam"),
+                ("The quiz is due July 10.", "Quiz score 7/10. Next quiz due August 3."),
+                ("The lab is on November 6.", "The lab is November 6:30.")]:
+            self.assertIsNone(self.supported(claim, "What is due?", text=text), claim)
+        self.assertIsNone(self.supported("Lab 5 is due on November 6.", "When is lab 5 due?",
+                                         text="Lab 5 opens Nov 6, due Nov 13"))
+        for text in ("Lab 4 is due Nov 6. The new deadline is Nov 13.", "Lab 4 was due Nov 6 but is now due Nov 13."):
+            self.assertIsNone(self.supported("Lab 4 is due on November 6.", "When is lab 4 due?", text=text), text)
+        for claim, text in [
+                ("The midterm is on November 6.", "The midterm is on October 21 in Room 350. Lab 4 is due on November 6."),
+                ("The essay is on November 13.", "The essay is on November 6. The quiz deadline is November 13."),
+                ("The essay is on November 13.",
+                 "The essay is on November 6 at 5 PM. The deadline for the quiz is November 13.")]:
+            self.assertIsNone(self.supported(claim, f"When is {claim[:11].strip().lower()}?", text=text), claim)
+        for text in ("The final exam is on October 21 at 7 PM. It is in Room 350.",
+                     "The final exam is on October 21 at 7 PM. Location: Room 350."):
+            self.assertTrue(self.supported("The final exam is in Room 350.", "Where is the final exam?", text=text), text)
+        for text in ("The library closes at 11 PM.\nFriday: 9 PM\nSaturday: 6 PM",
+                     "The library closes at 11 PM. On Friday we close at 9 PM."):
+            self.assertTrue(self.supported("The library closes at 9 PM on Friday.",
+                                           "When does the library close on Friday?", text=text), text)
+        self.assertTrue(self.supported("The library closes at 9 PM on Friday.", "When does the library close on Friday?",
+                                       text="Library hours\nMonday: 8 AM to 11 PM\nFriday: 8 AM to 9 PM"))
+        self.assertTrue(self.supported("The final exam is at 17:00.", "When is the final exam?",
+                                       text="13:30: Review\n17:00: Final exam"))
+
+    def test_ordinary_dates_still_pass(self):
+        for claim, text in [
+                ("The exam is at 5 PM.", "The exam is at 5 PM: bring an ID."),
+                ("The exam is on November 6.", "The exam is on November 6: bring an ID."),
+                ("Breakfast is at 8 AM.", "8 AM - 9 AM: Breakfast\n9 AM - 10 AM: Keynote"),
+                ("Homework 3 is due May 5.", "Homework 3 was posted on May 1. Solutions are due May 5."),
+                ("The invoice is due June 30.", "The invoice was sent on June 1. Payment is due June 30."),
+                ("The flight arrives at 1:15 PM.", "The flight departs at 9:30 AM. Arrival is at 1:15 PM."),
+                ("The exams are on October 2 and November 6.", "Exam dates\nOctober 2\nNovember 6"),
+                ("Registration is open from March 3 to April 9.", "Registration opens March 3 and closes April 9."),
+                ("The essay is due December 1.",
+                 "A draft of the essay is due November 10. The final version is due December 1."),
+                ("The essay is due December 1.",
+                 "The essay was due November 10, but the professor gave everyone until December 1."),
+                ("The visit is on June 5.", "The visit is on 5 June 10 AM."),
+                ("Lab 4 is due on November 13.", "Lab 4 is due November 6. The new deadline is November 13."),
+                ("The essay is due on November 13.",
+                 "The essay is due on November 6 at 11:59 PM. Update: the deadline has been extended to November 13."),
+                ("Lab 4 is due on November 13.",
+                 "Lab 4 is due on November 6. Professor Smith pushed the deadline to November 13."),
+                ("The essay is due on November 13.", "The essay is due on November 6 at 11:59 PM. "
+                 "Because of the outage, everyone has until November 13."),
+                ("The team meeting is on Thursday.",
+                 "The team meeting is on Tuesday at 3 PM. It has been moved to Thursday."),
+                ("The deadline is November 13.", "The deadline was November 6 but is now November 13."),
+                ("The trip is December 14 to December 18.", "From December 14 through December 18 we are on the trip."),
+                ("The midterm is on October 21 and the final is on December 9.",
+                 "The midterm is on October 21 and the final is on December 9.")]:
+            subject = claim.split(" is ")[0].split(" are ")[0].split(" arrives")[0]
+            self.assertTrue(self.supported(claim, f"When is {subject[0].lower() + subject[1:]}?", text=text), claim)
 
     def test_disagreements(self):
         for a, b, expected in [

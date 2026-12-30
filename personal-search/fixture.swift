@@ -45,6 +45,7 @@ let assignment = ["Read the submission guidelines.",
 let sample: [String]
 switch kind {
 case "assignment": sample = assignment
+case "spring": sample = topics.reversed()
 case "mixed": sample = ["Vector quantization compresses embeddings into codebooks.", "Scanned receipt total 89.99"]
 case "scan", "blank": sample = [""]
 default: sample = topics

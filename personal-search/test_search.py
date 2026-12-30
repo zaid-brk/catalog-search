@@ -274,6 +274,33 @@ class Discovery(Search):
         self.assertEqual(path.stat().st_size, before.st_size)
         self.assertNotIn("packing.txt", self.names(session, "rain jacket"))
 
+    def test_named_kind_beats_repeated_words(self):
+        """A study guide repeats the words of the search. The lecture mentions them once."""
+        deck(self.folder / "L07.pptx", ["Zombie processes",
+                                       "Zombie prevention\nThe parent calls wait to reap each child process. The kernel finishes the cleanup."])
+        self.write("Study guide.md", "Process cleanup\n\n_exit ends the process without normal cleanup such as flushing buffers.")
+        session = self.session()
+        self.assertEqual(self.names(session, "the lecture about process cleanup")[0], "L07.pptx")
+        self.assertEqual(self.names(session, "process cleanup")[0], "Study guide.md")
+
+    def test_named_kind_does_not_lift_unrelated_files(self):
+        """Here "lecture" is the subject. Decks about something else must not bury the syllabus."""
+        self.write("Syllabus.md", "Attendance is expected. Missing more than two class meetings lowers your grade by a letter.")
+        for i, (title, text) in enumerate([("Deadlock", "Four conditions must hold at once."), ("Paging", "Page tables map addresses."),
+                                           ("Scheduling", "Round robin gives each job a time slice."),
+                                           ("Sockets", "A server listens and accepts connections.")], 1):
+            deck(self.folder / f"L0{i}.pptx", [title, f"{title}\n{text}"])
+        self.assertEqual(self.names(self.session(), "penalty for skipping lecture")[0], "Syllabus.md")
+
+    def test_sliding_does_not_ask_for_slides(self):
+        """Both words have the same stem."""
+        self.write("Transport.md", "The TCP sliding window limits how much unacknowledged data is in flight.")
+        deck(self.folder / "Budget talk.pptx", ["Budget", "Club budget\nSnacks cost forty dollars."])
+        session = self.session()
+        self.assertEqual(self.names(session, "sliding", mode="keyword"), ["Transport.md"])
+        self.assertEqual(self.names(session, "slides", mode="keyword")[0], "Budget talk.pptx")
+        self.assertEqual(self.names(session, "how does the sliding window work")[0], "Transport.md")
+
 
 class Parsing(unittest.TestCase):
     def test_dates(self):

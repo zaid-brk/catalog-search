@@ -32,6 +32,13 @@ QUESTION = re.compile(r"^\s*(?:who|what|when|why|how|which|does|do|did|is|are|ca
 # With only these and a date or file type, a search is for any such file.
 ANY = re.compile(r"\b(?:all|s|documents?|files?|notes?|(?:any|every|some)?things?|stuff|modified|edited|changed|saved|recent|new)\b", re.I)
 
+
+def named_kinds(words):
+    """Search terms that ask for a kind of file. Read before stemming, which turns "sliding" into "slid" too."""
+    return {lexical.stem(word.lower()): kind for word in lexical.WORD.findall(words)
+            for pattern, kind in KINDS if pattern.search(word)}
+
+
 Query = namedtuple("Query", "text words terms kinds period corrected subject")
 
 
@@ -142,12 +149,12 @@ class Catalog:
         for slides counts as naming a deck even when its filename says L07.
         """
         found = np.zeros((len(query.terms), len(self.docs)), dtype=bool)
+        kinds = named_kinds(query.words)
         for i, term in enumerate(query.terms):
             short = {term[:n] for n in range(4, len(term))} if term.isalpha() else set()
-            typed = {kind for pattern, kind in KINDS if pattern.search(term)}
             for j, names in enumerate(fields):
                 found[i, j] = term in names or bool(short & names) or bool(
-                    typed and self.matches_kind(self.info[j], typed))
+                    term in kinds and self.matches_kind(self.info[j], {kinds[term]}))
         rarity = np.log1p((len(self.docs) - found.sum(1) + 0.5) / (found.sum(1) + 0.5))
         return rarity @ found / max(rarity.sum(), 1e-9)
 
@@ -182,9 +189,13 @@ class Catalog:
                 spread[np.unique(self.owner[rows])] += weight
         spread /= total or 1
         named, titled = self.naming(query, self.names), self.naming(query, self.titles)
+        kind = np.array([self.matches_kind(doc, query.kinds) for doc in self.info])
+        # The right kind counts for more when the document also has the other words. "Lecture" alone fits every deck.
+        kinds = named_kinds(query.words)
+        fit = kind * self.per_document(self.keywords.score([term for term in query.terms if term not in kinds])[1])
         return passage, dict(best=best, spread=spread, nearest=self.per_document(similarity, -1),
                              covered=self.per_document(coverage), named=named, whole=named > 0.99, titled=titled,
-                             kind=np.array([self.matches_kind(doc, query.kinds) for doc in self.info]),
+                             kind=kind, fit=fit,
                              period=np.array([self.matches_period(doc, query.period) for doc in self.info]))
 
     @staticmethod
@@ -201,7 +212,7 @@ class Catalog:
         return max(0.0, 1 - away / 10)
 
 
-WEIGHTS = dict(best=1.0, spread=0.25, named=0.4, whole=0.6, titled=0.15, kind=0.12, period=0.35)
+WEIGHTS = dict(best=1.0, spread=0.25, named=0.4, whole=0.6, titled=0.15, kind=0.12, fit=0.15, period=0.35)
 
 
 def close(query, features):

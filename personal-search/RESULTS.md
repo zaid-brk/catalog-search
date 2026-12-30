@@ -14,7 +14,7 @@ Ask now gives no answer when another passage answers the same question with a di
 
 Cases 13, 14, 15 and 17 show the competing passages. Case 16 declines without naming the conflict, because the model's reply fails an earlier check. Case 8 still wrongly declines.
 
-Seven more synthetic sets were each written before their first run. The author wrote the first two and three independent reviewers the others, in five rounds. Each round ran on a version fixed after the one before it.
+Eight more synthetic sets were each written before their first run. The author wrote the first two and four independent reviewers the others, in six rounds. Each round ran on a version fixed after the one before it.
 
 | First runs on new questions | Before | After |
 | --- | ---: | ---: |
@@ -29,8 +29,10 @@ Seven more synthetic sets were each written before their first run. The author w
 | Fourth round, 15 answerable questions: right / wrong / declined | 15 / 0 / 0 | 14 / 0 / 1 |
 | Fifth round, 11 ambiguous questions: one definite answer | 11 | 0 |
 | Fifth round, 13 answerable questions: right / wrong / declined | 13 / 0 / 0 | 13 / 0 / 0 |
+| Sixth round, 7 ambiguous questions: one definite answer | 7 | 1 |
+| Sixth round, 13 answerable questions: right / wrong / declined | 13 / 0 / 0 | 11 / 0 / 2 |
 
-Each miss led to a fix, so later runs on the same questions are not held out. The final code withholds 87 of the reviewers' 88 ambiguous questions and answers 117 of the 120 answerable ones, with none wrong. The previous version also got 117 of those 120. The one it misses gives a "choreography showing" at 6 PM when another file says "performances begin 7 PM". The first round's misses came from ordinary wording such as "Essay: October 6", syllabus tables and "you have until". The rule now treats any other date for the same subject as a conflict unless the line is clearly about something else, such as a draft.
+Each miss led to a fix, so later runs on the same questions are not held out. The final code withholds 93 of the reviewers' 95 ambiguous questions and answers 130 of the 133 answerable ones, with none wrong. The previous version also got 130 of those 133. The one it misses gives a "choreography showing" at 6 PM when another file says "performances begin 7 PM". The first round's misses came from ordinary wording such as "Essay: October 6", syllabus tables and "you have until". The rule now treats any other date for the same subject as a conflict unless the line is clearly about something else, such as a draft.
 
 One author question still gets "Friday" when another file gives the full date. That is true but partial.
 
@@ -38,7 +40,7 @@ On 94 private questions about real course files, the counts of complete, partial
 
 File results are unchanged at 35 of 40 first and 40 of 40 in the top three. With 5,020 files they are 35 and 39.
 
-Every round, including targeted checks after the fifth, found a few new mistakes, so expect some in daily use. The comparison is made of word rules. It can miss a conflict that names the thing differently, and it can hold back an answer when two passages only look like they are about the same thing.
+Every round, including targeted checks between rounds, found a few new mistakes, so expect some in daily use. The comparison is made of word rules. It can miss a conflict that names the thing differently, and it can hold back an answer when two passages only look like they are about the same thing.
 
 ## Two semesters, December 30, 2026
 

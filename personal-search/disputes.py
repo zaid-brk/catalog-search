@@ -32,7 +32,7 @@ LIMIT = re.compile(r"\b(?:by|until|till|before|through)\b", re.I)
 JOIN = r"(?:\s*(?:and|or|to|through|&)\s*|[/-])"
 AMOUNTS = r"(?!\s*(?:%|(?:points?|pts?|percent|minutes?|mins?|hours?|hrs?|pages?|words?|questions?)\b))"
 COUNTED, LETTERED = (re.compile(rf"\b({name})\s*#?({one}(?!\s*%)(?:(?:\s*,\s*{one})*,?{JOIN}{one}{AMOUNTS})?)") for name, one in [
-    (r"(?!worth|only|least|most|about|over|under|within)[A-Za-z]{2,}", r"\d{1,2}(?:\.\d+)*\b"),
+    (r"[A-Za-z]{2,}", r"\d{1,2}(?:\.\d+)*\b"),
     (rf"(?i:(?:{grounding.ITEM}|group|option|essay|form)s?)\s", r"[A-HJ-Zb-hj-vxz]\b(?!['\u2019]|[-.]\w)")])
 WHERE = re.compile(r"\bwhere\b|\b(?:what|which)\s+(?:room|building|hall|place|location)\b", re.I)
 DAY_ONLY = re.compile(r"\b(?:what|which)\s+(?:day|date|month|weekday)\b", re.I)
@@ -111,8 +111,8 @@ def holding(claim, quote):
 
 def mislabeled(question, claim, quote):
     """True when a claim about midterm 2 takes its date from the line about midterm 1."""
-    asked, used = numbered(question), moments(claim)
-    holders = [numbered(line) for line, _ in grounding.lines(quote)
+    asked, used = numbered(question, question), moments(claim)
+    holders = [numbered(line, question) for line, _ in grounding.lines(quote)
                if any(moments(line)[kind] & used[kind] for kind in used)]
     return bool(holders) and all(differ(asked, found) for found in holders)
 
@@ -207,11 +207,12 @@ def subject(question, line, item, before):
     return found - SAME - ACTIONS or found - SAME or found
 
 
-def numbered(text):
-    """Numbered things of any kind, such as journal 2 or WebAssign 12.1, besides the usual labs and chapters.
+def numbered(text, question):
+    """Numbered things such as lab 3, or journal 2 when the question is about a journal.
 
-    Longer numbers are left out, since PEAP 208 is a room.
+    Taking names from the question keeps "allow 90 minutes" out. PEAP 208 is a room.
     """
+    named = {lexical.stem(word.lower()) for word in lexical.WORD.findall(question)} - GENERIC - lexical.STOP
     pairs = set()
     for name, listed in COUNTED.findall(grounding.undated(text)):
         found = re.findall(r"\d+(?:\.\d+)*", listed)
@@ -222,7 +223,7 @@ def numbered(text):
     known = {(lexical.stem(name), number) for name, number in grounding.labels(text)}
     known |= {(lexical.stem(name.strip().lower()), letter.upper()) for name, listed in LETTERED.findall(text)
               for letter in re.findall(r"\b[A-Za-z]\b", listed)}
-    return known - decimals | {(name, number) for name, number in pairs if name not in lexical.STOP and name not in GENERIC}
+    return known - decimals | {(name, number) for name, number in pairs if name in named}
 
 
 def differ(one, two):
@@ -230,8 +231,11 @@ def differ(one, two):
     return any(not {pair for pair in one if pair[0] == kind} & two for kind in {k for k, _ in one} & {k for k, _ in two})
 
 
-def labels(line, item):
-    return numbered(line) or numbered(item["context"]) or numbered(Path(item["name"]).stem)
+def labels(line, item, before, question):
+    """The numbers of a line. "Due: October 2" or "Available until October 2" takes them from the title above it, then the heading or file name."""
+    above = [] if topic(line) - GENERIC - EVENTS else before[::-1]
+    return next(filter(None, (numbered(text, question) for text in [
+        line, *above, item["context"], Path(item["name"]).stem])), set())
 
 
 def modifiers(line, about):
@@ -259,6 +263,7 @@ def neighbors(line, about):
 
 def clean(line):
     """Drop phrases that only look like a denial, and dates a correction rules out."""
+    line = re.sub(r"\bmove-(in|out)\b", r"move\1", line, flags=re.I)
     line = re.sub(r"\b(?:do not|don['\u2019]?t|never) forget\b|\b(?:no|not) later than\b|\bwithout (?:a )?(?:penalty|losing)\b", " ", line, flags=re.I)
     return re.sub(r",?\s+(?:and )?(?:not|instead of|rather than)\s+(?:on\s+)?(?=[A-Z\d]).*", "", line)
 
@@ -268,7 +273,7 @@ def under(about, line, before, rival):
     theirs, title = topic(line), topic(rival["context"]) | topic(Path(rival["name"]).stem)
     if about <= theirs:
         return True
-    if not about & theirs and theirs - GENERIC - SAME - grounding.terms(rival["name"]) - spots(line, set()):
+    if not about & theirs and theirs - GENERIC - EVENTS - SAME - grounding.terms(rival["name"]) - spots(line, set()):
         return False
     # "Final review: May 3" below "Midterm review: March 3" is its own item.
     before = [text for text in before if not (about & theirs and any(moments(text).values()))]
@@ -278,7 +283,7 @@ def under(about, line, before, rival):
     return about <= theirs | title
 
 
-def same_thing(question, claim, about, line, item, other, before, rival):
+def same_thing(question, claim, about, line, item, lead, other, before, rival):
     """True unless something shows that another line about the subject means a different thing.
 
     People announce dates in too many ways to require a known phrasing.
@@ -287,12 +292,10 @@ def same_thing(question, claim, about, line, item, other, before, rival):
         return False
     theirs, wanted = topic(other), topic(question) | topic(line)
     # Lab 3 and lab 4 are different things, unless the answer hides which one it took.
-    asked, ours, rivals = numbered(question), labels(line, item), labels(other, rival)
+    asked, ours, rivals = numbered(question, question), labels(line, item, lead, question), labels(other, rival, before, question)
     known = grounding.terms(question) | grounding.terms(claim)
-    hidden = bool(modifiers(line, about) - known or ours - asked - numbered(claim))
-    if not {(lexical.stem(name), number) for name, number in grounding.labels(question)} & asked <= rivals or differ(asked, rivals):
-        return False
-    if not hidden and differ(ours, rivals):
+    hidden = bool(modifiers(line, about) - known or ours - asked - numbered(claim, question))
+    if not asked <= rivals or not hidden and differ(ours, rivals):
         return False
     shared = ITEMS & wanted & theirs or ACTIONS & wanted and ACTIONS & theirs
     if ITEMS & wanted and ITEMS & theirs and not shared:
@@ -397,6 +400,7 @@ def find(question, claims, passages):
             dated = any(stated[kind] & used[kind] for kind in stated)
             places = spots(line, known) & grounding.terms(claim) if where else set()
             before = item["text"][:max(item["text"].find(line), 0)][-200:]
+            above = [text for text, _ in grounding.lines(before)][-2:]
             about = subject(question, line, item, before) if dated or places else None
             if not about:
                 continue
@@ -411,7 +415,7 @@ def find(question, claims, passages):
                 for other, written, lead in prepared[index]:
                     # Several lines of one document can be a list, such as weekly office hours. A lab has one due date.
                     if rival["document"] == item["document"] and (
-                            not DUE & (known | topic(line)) or labels(other, rival) != labels(line, item)) and any(
+                            not DUE & (known | topic(line)) or labels(other, rival, lead, question) != labels(line, item, above, question)) and any(
                             written in q for _, i, q in claims if i["document"] == item["document"]):
                         continue
                     theirs = moments(other)
@@ -423,6 +427,6 @@ def find(question, claims, passages):
                     if grounding.negated(other) or grounding.WARNING.search(other) or (
                             ORIGINAL.search(other) and not ORIGINAL.search(question)):
                         continue
-                    if same_thing(question, claim, about, line, item, other, lead, rival) and not settled(
+                    if same_thing(question, claim, about, line, item, above, other, lead, rival) and not settled(
                             question, about, line, item, other, rival):
                         yield rival, written

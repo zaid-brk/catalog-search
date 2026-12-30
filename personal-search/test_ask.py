@@ -250,9 +250,9 @@ class Disputes(unittest.TestCase):
                                ("the lab I missed", set()), ("project e-portfolio", set()), ("PEAP 208", set()),
                                ("Quiz 2 - 10 points", {("quiz", "2")}), ("Homework 2, 25 points", {("homework", "2")}),
                                ("Speech 2-7 minutes", {("speech", "2")}), ("Journal 3 questions", {("journal", "3")}),
-                               ("worth 25 points", set()),
+                               ("worth 25 points", set()), ("allow 90 minutes", set()), ("answer 3 questions", set()),
                                ("WebAssign 12.2", {("webassign", "12.2")}), ("Lab 1.2", {("lab", "1.2")})]:
-            self.assertEqual(disputes.numbered(text), expected, text)
+            self.assertEqual(disputes.numbered(text, "labs exam speech journal WebAssign quiz homework"), expected, text)
 
     def test_terms(self):
         for text, expected in [("courses/Fall-2026/OS", {("fall", 2026)}), ("2027 Spring", {("spring", 2027)}),
@@ -486,6 +486,34 @@ class Ask(unittest.TestCase):
         self.write(late="Lab 4 is due October 14.", other="Lab 5 is due October 20.")
         self.assertEqual(self.withheld("When is lab 4 due?", "Labs 3 and 4 are due October 12."),
                          ["Labs 3 and 4 are due October 12.", "Lab 4 is due October 14."])
+
+    def test_a_title_above_its_due_line(self):
+        self.write(todo="Reading response 1\nDue: September 11 by 11:59pm\nReading response 2\nDue: October 2 by 11:59pm",
+                   post1="Discussion post 1\n20 points\nDue: Sep 9 by 11:59pm", post2="Discussion post 2\n20 points\nDue: Sep 16 by 11:59pm",
+                   set1="Problem set 1 is due September 4.", set2="Problem set 2\nDue: Sep 18 by 5pm",
+                   home="The $300 housing deposit is due March 6.\nMove-in day is August 22.")
+        for question, claim in [
+                ("When is reading response 1 due?", "Reading response 1 is due September 11 by 11:59pm."),
+                ("When is reading response 2 due?", "Reading response 2 is due October 2 by 11:59pm."),
+                ("When is discussion post 1 due?", "Discussion post 1 is due Sep 9 by 11:59pm."),
+                ("When is problem set 1 due?", "Problem set 1 is due September 4."),
+                ("When is the housing deposit due?", "The housing deposit is due March 6.")]:
+            self.assertIsNone(self.withheld(question, claim), question)
+        self.write(change="Reading response 1\nDue: September 14 by 11:59pm")
+        self.assertEqual(len(self.withheld("When is reading response 1 due?", "Reading response 1 is due September 11 by 11:59pm.")), 2)
+
+    def test_canvas_dates(self):
+        for name, day in (("one", "September 11"), ("two", "October 2")):
+            self.write(**{name: f"Essay 1\nAvailable until {day} at 11:59pm | Due {day} at 11:59pm | 10 pts"})
+        self.assertEqual(len(self.withheld("When is essay 1 due?", "Essay 1 is due September 11.") or []), 2)
+
+    def test_amounts_are_not_item_numbers(self):
+        for question, one, two in [
+                ("When is the essay exam?", "The essay exam is October 2, allow 90 minutes.", "The essay exam is October 9, allow 75 minutes."),
+                ("When is the term paper due?", "The term paper (length 10 pages) is due May 1.", "The term paper (length 12 pages) is due May 8."),
+                ("When is the final exam?", "The final exam lasts 90 minutes and is on December 2.", "The final exam lasts 75 minutes and is on December 9.")]:
+            self.write(one=one, two=two)
+            self.assertEqual(len(self.withheld(question, one) or []), 2, question)
 
     def test_possessives_and_rooms_in_one_building(self):
         self.write(page="Applications for the Dean's Scholarship close on February 27.",

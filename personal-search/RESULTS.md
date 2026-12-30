@@ -1,5 +1,77 @@
 # Personal search measurements
 
+## Two semesters, December 30, 2026
+
+**Pilot decision.** Package Search for testing. Keep Ask off for students until it stops choosing a single deadline when the evidence disagrees. Search cleared the proposed 90% top-three target. This is a small synthetic test, so confirm the result with students using their own questions.
+
+The engine was at `e7c6b42` on an M2 Pro with 16 GB running macOS 26.6.2. The 40 searches and 20 Ask cases in [semester.py](semester.py) were set before scoring. No ranking or answer logic changed. The same authoring process produced both the files and questions. Several questions target the same file. The terms are simulated and "last fall" refers to Fall 2026. The tests set file modification dates but leave the system clock alone.
+
+### File and passage results
+
+| Library | First file | Top three | First file and passage | Matching passage within eight |
+| --- | ---: | ---: | ---: | ---: |
+| 20 files | 35/40 | 40/40 | 33/40 | 38/40 |
+| 1,020 files | 35/40 | 39/40 | 33/40 | 37/40 |
+| 5,020 files | 35/40 | 39/40 | 33/40 | 37/40 |
+
+Only the primary document of each result counts. For passage credit the expected words must appear in that document's best passage and in its original section. The test selects the correct file automatically when it appears in the first eight. This measures what the engine offers, not how often a person will pick it.
+
+"Last fall's lecture on indirect blocks" found the right Week 4 PDF and page 27 first. The spring query put a schedule ahead of the right lecture. A description of a missing memory page found the file but jumped to page 10 instead of 2. The nearest-neighbor slide search also missed its target slide. With extra files the sample label question fell out of the first eight.
+
+### Speed and size
+
+| Files / passages | Index time | Index MiB | Peak MiB, parent / largest exited child | Warm results, median / p95 | Through source load, median / p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 20 / 81 | 1.0 s | 0.32 | 393 / 109 | 9 / 11 ms | 10 / 273 ms |
+| 1,020 / 1,081 | 6.3 s | 4.54 | 401 / 109 | 15 / 18 ms | 16 / 287 ms |
+| 5,020 / 5,081 | 8.8 s | 21.38 | 774 / 111 | 45 / 52 ms | 46 / 389 ms |
+
+One fresh offline process per row. The first run included Ask after retrieval. The additional files are short, repetitive weather records. This tests file count, not thousands of full-length textbooks. Memory figures are separate high-water marks, not total system memory. Warm time includes result formatting. Source load starts at the same query, resolves the result and re-extracts the file, including OCR where needed. It counts successful passages only and excludes human selection and drawing the window. P95 uses nearest rank.
+
+A separate local check sent the first eight queries through the Swift app's warm Engine, selected the expected file and opened its best page in an offscreen Reader window. Seven landed on the right page. From query dispatch through PDF view layout, the seven successes took 29 ms median and 227 ms p95. The first open was the slowest. This small check excludes typing, selection time and external apps.
+
+### Ask
+
+The on-device model answered 15 of 20 questions. Median time was 679 ms and p95 was 815 ms. I compared each returned claim with its actual quote and expected file. An answer that picks one disputed date fails even if it also displays a warning.
+
+| Cases in order | Complete | Partial | Wrong or unsupported choice | Declined |
+| --- | ---: | ---: | ---: | ---: |
+| Answerable, 1 through 12 | 11 | 0 | 0 | 1 |
+| Ambiguous or conflicting, 13 through 17 | 0 | 1 | 3 | 1 |
+| Fact missing, 18 through 20 | 0 | 0 | 0 | 3 |
+
+Case 8 missed a batch size. Cases 13 and 14 picked one of two report deadlines or exam times. Case 15 gave both pond dates without identifying the terms. Case 16 correctly declined. Case 17 led with October 12 even though the revised schedule said October 15 and another semester had a different date. The revision appeared below as a conflict. The safe outcome in all five ambiguous cases was a refusal. Model outputs can vary.
+
+### Other search tools
+
+All tools received the same 40 unedited search strings against the same 20 synthetic files. Only file retrieval is comparable here.
+
+| Tool | Right file first | In first three | In first eight |
+| --- | ---: | ---: | ---: |
+| Personal Search, hybrid exact | 35 | 40 | 40 |
+| Omni 0.25.3, Nano | 34 | 37 | 38 |
+
+Omni used an isolated index with 20 files and the bundled CLI's grouped results, without optional OCR or decision models. One first-place result separates the tools. This sample cannot establish a general advantage.
+
+Spotlight's folder-scoped `mdfind -interpret` returned the expected file anywhere for 4 of 40 queries (17, 23, 30 and 34). Plain `mdfind` returned the same four. All 20 filenames were indexed and ten single-word controls each returned content matches. This is a test of unchanged natural-language strings against the command-line interface. It does not measure the Spotlight panel's ranking or a user's ability to shorten a query. [Fenn](https://www.usefenn.com/) listed paid licenses and was excluded from the free comparison.
+
+### Repeat the benchmark
+
+After the [normal setup](README.md), rebuild the fixture helper and install the optional PowerPoint writer in the benchmark environment. Run from the repository root.
+
+```sh
+swiftc personal-search/fixture.swift -o build/personal-fixture
+.venv-semantic/bin/python -m pip install python-pptx==1.0.2
+cd personal-search
+../.venv-semantic/bin/python evaluate.py --semester --ask --show
+../.venv-semantic/bin/python evaluate.py --semester --extra-files 1000
+../.venv-semantic/bin/python evaluate.py --semester --extra-files 5000
+```
+
+Read the printed claims and quotes against the expected answers. For a competitor run, create a new folder with `semester.create(path)` using a pathlib Path. Index just that folder and verify coverage. For each row of `semester.SEARCHES`, run `omni --json search "$q" --top-k 8` or `mdfind -onlyin "$folder" -interpret "$q"`. Match the exact relative path in `doc`. Keep private libraries out of these comparisons.
+
+## December 26 baseline
+
 Measured December 26, 2026 on an M2 Pro with 16 GB and macOS 26.6.2, with outbound network access denied. "Before" is the previous version of this tool (`634ba13`) run on the same files and questions.
 
 ## Private questions about real documents

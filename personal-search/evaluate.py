@@ -3,6 +3,7 @@
     python evaluate.py                       built-in synthetic folder
     python evaluate.py --ask                 also answer questions with the Apple model
     python evaluate.py INDEX QUESTIONS.json  an existing index and your own questions
+    python evaluate.py --semester --ask --show   two terms, with claims and quotes for manual grading
     python evaluate.py --scale 20000         latency and size with more passages
 
 Each question is {"q": text, "docs": [glob, ...], "facts": [regex, ...]}. Globs match
@@ -11,6 +12,7 @@ Your questions and results stay on this Mac. Only totals print unless you pass -
 """
 import argparse
 from fnmatch import fnmatch
+from math import ceil
 import json
 import os
 from pathlib import Path
@@ -73,7 +75,7 @@ def matches(name, patterns):
 
 def spread(times):
     times = sorted(times)
-    return f"median {median(times):.0f} ms, p95 {times[min(len(times) - 1, int(0.95 * len(times)))]:.0f} ms"
+    return f"median {median(times):.0f} ms, p95 {times[ceil(0.95 * len(times)) - 1]:.0f} ms"
 
 
 def holds(facts, text):
@@ -162,6 +164,96 @@ def report(index, questions, with_answers, show):
           *[round(resource.getrusage(who).ru_maxrss / 2**20) for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)])
 
 
+def normalized(text):
+    return " ".join(text.casefold().split())
+
+
+def semester_search(session, folder, questions, show):
+    """Count only visible primary hits. A folded copy is not what Return opens."""
+    import serve
+    import sources
+
+    times, opened = [], []
+    first = top3 = direct = 0
+    paths = {Path(doc["path"]): key for key, doc in session.meta["documents"].items()}
+    for row in questions:
+        key = paths.get(folder / row["doc"])
+        if not key or not any(p["document"] == key and normalized(row["passage"]) in normalized(p["text"])
+                              for p in session.meta["passages"].values()):
+            raise ValueError(f"Missing benchmark passage in {row['doc']}. Check extraction and OCR.")
+    session.find("warm up")
+    for i, row in enumerate(questions, 1):
+        target = folder / row["doc"]
+        start = perf_counter()
+        found = serve.documents(session, row["q"])["documents"]
+        times.append(1000 * (perf_counter() - start))
+        rank = next((n for n, hit in enumerate(found, 1) if Path(hit["path"]) == target), None)
+        first += rank == 1
+        top3 += rank in (1, 2, 3)
+        matched = False
+        if rank:
+            hit = found[rank - 1]
+            path, passage = session.resolve(hit["target"])
+            section = list(sources.sections(path))[passage["section"]]
+            elapsed = 1000 * (perf_counter() - start)
+            wanted = normalized(row["passage"])
+            matched = path == target and wanted in normalized(passage["text"]) and wanted in normalized(section.text)
+            if matched:
+                opened.append(elapsed)
+                direct += rank == 1
+        if show:
+            print(i, "rank", rank, "passage", matched, "first", Path(found[0]["path"]).relative_to(folder) if found else None)
+    print(f"{len(questions)} queries, first {first}, top 3 {top3}, first with passage {direct}, "
+          f"passage in best hit of target document within 8 results {len(opened)}")
+    print("warm results:", spread(times))
+    if opened:
+        print("query through loading the matching source section, successes only:", spread(opened))
+
+
+def semester_answers(session, questions, show):
+    """Print evidence for manual grading. A quote alone cannot make a claim correct."""
+    times = []
+    answered = 0
+    for i, row in enumerate(questions, 1):
+        start = perf_counter()
+        result = ask.answer(session, row["q"])
+        times.append(1000 * (perf_counter() - start))
+        answered += bool(result["claims"])
+        if show:
+            print(i, row["q"], "expected", row["expected"], row["doc"])
+            for claim, n in result["claims"]:
+                citation = result["citations"][n]
+                print(" ", claim, session.meta["documents"][citation["document"]]["name"], citation["quote"])
+            for conflict in result["conflicts"]:
+                print("  conflict", conflict["quote"])
+            if not result["claims"]:
+                print(" ", result["status"])
+    print(f"Ask: {answered} answered, {len(questions) - answered} declined,", spread(times))
+
+
+def semester_run(extra, with_answers, show):
+    import semester
+
+    with TemporaryDirectory() as temp:
+        root = Path(temp).resolve()
+        folder, index = root / "courses", root / "index"
+        semester.create(folder)
+        for i in range(extra):
+            (folder / f"record{i}.txt").write_text(
+                f"Observation {i}. Station {i % 97} measured {i % 43} degrees at sensor {i % 53}. "
+                f"Sample {i * 13} was collected for the weather project.\n")
+        start = perf_counter()
+        search.build(folder, index, search.DEFAULT_MODEL)
+        print(f"index: {perf_counter() - start:.1f} s, "
+              f"{sum(p.stat().st_size for p in index.rglob('*') if p.is_file()) / 2**20:.2f} MiB")
+        with search.Session(index) as session:
+            semester_search(session, folder, semester.SEARCHES, show)
+            if with_answers:
+                semester_answers(session, semester.ASK, show)
+        print("peak MiB on macOS, parent and largest exited child separately:",
+              *[round(resource.getrusage(who).ru_maxrss / 2**20) for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)])
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -170,7 +262,15 @@ def main():
     parser.add_argument("--ask", action="store_true")
     parser.add_argument("--show", action="store_true", help="print questions and answers")
     parser.add_argument("--scale", type=int)
+    parser.add_argument("--semester", action="store_true", help="run the frozen two-term benchmark")
+    parser.add_argument("--extra-files", type=int, default=0, help="extra synthetic notes for --semester")
     args = parser.parse_args()
+    if args.extra_files < 0 or (args.extra_files and not args.semester):
+        parser.error("--extra-files requires --semester and a nonnegative count")
+    if args.semester:
+        if args.index or args.scale is not None:
+            parser.error("--semester uses a fresh temporary index")
+        return semester_run(args.extra_files, args.ask, args.show)
     if args.scale:
         return scale(args.scale)
     if args.index:

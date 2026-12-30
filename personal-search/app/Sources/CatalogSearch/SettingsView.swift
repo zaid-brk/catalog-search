@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     let model: Model
     @AppStorage("shortcut") private var shortcut = Hotkey.Choice.shiftSpace
+    @AppStorage("ask") private var asks = false
     let changed: () -> Bool
     @State private var taken = false
     @State private var clearing = false
@@ -67,7 +68,11 @@ struct SettingsView: View {
                 } else if shortcut != .off {
                     Text("If another app answers to it, choose a different one.").font(.callout).foregroundStyle(.secondary)
                 }
-                if let problem = Ask.problem { LabeledContent("Ask", value: problem) }
+            }
+            Section {
+                Toggle("Ask", isOn: $asks).onChange(of: asks) { model.asks = asks }
+                Text(Ask.problem ?? "Command + Return answers a question from your documents. It can be wrong, so check the quotes.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
             if model.ready {
                 Section {

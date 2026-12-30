@@ -157,6 +157,7 @@ struct EngineTests {
         try FileManager.default.createDirectory(at: setup.index, withIntermediateDirectories: true)
         try Data().write(to: setup.index.appending(path: "state.json"))
         let model = Model(setup: setup)
+        model.asks = true
         model.text = "door code"
         model.ask()
         try await until { if case .answer = model.page { true } else { false } }
@@ -347,6 +348,7 @@ struct EngineTests {
         try FileManager.default.createDirectory(at: setup.index, withIntermediateDirectories: true)
         try Data().write(to: setup.index.appending(path: "state.json"))
         let model = Model(setup: setup)
+        model.asks = true
         model.askProblem = { "Turn it on." }
         model.text = "no model"
         model.ask()
@@ -354,6 +356,30 @@ struct EngineTests {
         guard case .passages(let result) = model.page else { return }
         #expect(result.status == "Turn it on.")
         #expect(result.passages.count == 1)
+        model.quit()
+    }
+
+    /// Ask does nothing until it is on, and turning it off takes the answer away.
+    @Test(.timeLimit(.minutes(1))) func askIsOffUntilTurnedOn() async throws {
+        try FileManager.default.createDirectory(at: setup.index, withIntermediateDirectories: true)
+        try Data().write(to: setup.index.appending(path: "state.json"))
+        let model = Model(setup: setup)
+        #expect(!model.asks)
+        model.text = "door code"
+        model.ask()
+        guard case .documents = model.page else { Issue.record("Ask ran while it was off"); return }
+        try await until { !model.found.isEmpty }
+        model.asks = true
+        model.ask()
+        try await until { if case .answer = model.page { true } else { false } }
+        model.asks = false
+        guard case .documents = model.page else { Issue.record("the answer is still on screen"); return }
+        #expect(model.selection == model.found.first?.id)
+        model.asks = true
+        model.ask()
+        model.asks = false
+        try await Task.sleep(for: .milliseconds(300))
+        guard case .documents = model.page else { Issue.record("a late answer came back"); return }
         model.quit()
     }
 

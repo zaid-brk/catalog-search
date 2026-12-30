@@ -49,7 +49,7 @@ The app carries its own search engine, Python and search model. Once built, it n
 | macOS | 14 or later. Tested only on macOS 26.6. |
 | Download | 113 MB |
 | Disk | 172 MB, plus the index |
-| Apple Intelligence | Optional. Without macOS 26 and Apple Intelligence, Ask shows the closest passages instead of an answer. |
+| Apple Intelligence | Optional, for Ask. Without it or macOS 26, Ask shows the closest passages instead of an answer. |
 
 To build it you need Xcode Command Line Tools, Boost 1.75+ and CMake 3.24+. The first build downloads about 120 MB of pinned parts and checks each one.
 
@@ -64,12 +64,12 @@ On first launch, choose the folders to search. The app shows its progress, then 
 | Press | To |
 | --- | --- |
 | Return | Open the document. PDFs open on the matching page. |
-| Command + Return | Ask, with the quote behind each line |
+| Command + Return | Ask, with the quote behind each line. Off until you turn it on. |
 | Option + Return | Show the file in Finder |
 | Up and Down | Move through the results |
 | Escape | Go back, cancel an answer or close |
 
-The app checks for changed files every five minutes and when you open it. Add or remove folders, see skipped files and change the shortcut from the folder button. The search process has no network access.
+The app checks for changed files every five minutes and when you open it. Add or remove folders, see skipped files, change the shortcut and turn on Ask from the folder button. The search process has no network access.
 
 When the same file is saved in more than one place, **Review copies** lists every exact copy. Select the ones you do not need and confirm to move them to the Trash. The app reads them again first, always keeps one copy, and never changes your files any other way.
 

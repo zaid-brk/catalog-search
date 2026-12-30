@@ -299,6 +299,31 @@ struct EngineTests {
         model.quit()
     }
 
+    /// Clearing takes effect even when a file cannot be deleted, and the next launch finishes the job.
+    @Test func clearingFinishesAtTheNextLaunch() async throws {
+        let stuck = setup.index.appending(path: "snapshot")
+        try FileManager.default.createDirectory(at: stuck, withIntermediateDirectories: true)
+        try Data().write(to: setup.index.appending(path: "state.json"))
+        try Data("text".utf8).write(to: stuck.appending(path: "passages.json"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: stuck.path)
+        let model = Model(setup: setup)
+        await model.clearIndex()
+        #expect(!exists("index"))
+        #expect(model.needsFolders)
+        #expect(model.problem?.hasPrefix("Some stored text could not be deleted.") == true)
+        #expect(model.work == nil)
+
+        let left = try #require(try leftovers().first)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700],
+                                              ofItemAtPath: folder.appending(path: left).appending(path: "snapshot").path)
+        _ = Model(setup: setup)
+        #expect(try leftovers().isEmpty)
+    }
+
+    private func leftovers() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix(".index-") }
+    }
+
     /// Without Apple's model, Ask says why and still shows the closest passages.
     @Test(.timeLimit(.minutes(1))) func askSaysWhyItCannotAnswer() async throws {
         try FileManager.default.createDirectory(at: setup.index, withIntermediateDirectories: true)

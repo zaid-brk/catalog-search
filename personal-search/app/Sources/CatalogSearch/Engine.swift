@@ -26,6 +26,20 @@ struct Setup {
 
     var ready: Bool { FileManager.default.fileExists(atPath: index.appending(path: "state.json").path) }
 
+    /// Takes the index away in one step, so a failure partway cannot leave half of one behind.
+    func clear() throws {
+        try FileManager.default.moveItem(at: index, to: index.deletingLastPathComponent().appending(path: ".index-\(UUID().uuidString)"))
+        try sweep()
+    }
+
+    /// Deletes cleared indexes and the unfinished copy left when a first index is cut off.
+    func sweep() throws {
+        let folder = index.deletingLastPathComponent()
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(".index-") {
+            try FileManager.default.removeItem(at: folder.appending(path: name))
+        }
+    }
+
     /// The search tool never needs the network, so macOS denies it.
     func process(_ arguments: [String]) throws -> Process {
         guard FileManager.default.isExecutableFile(atPath: python.path), FileManager.default.fileExists(atPath: tool.path) else {

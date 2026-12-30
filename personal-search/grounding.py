@@ -81,9 +81,14 @@ def dates(text):
     start = 0
     while match := DATE.search(text, start):
         following = match[3] and DATE.match(text, match.start(4))
-        if following and any(
-                label.start(2) == match.start() for label in LABEL.finditer(text, start, match.end())):
-            match = following
+        if following:
+            # An unknown heading can also be numbered, as in "Essay 4 November 6".
+            prefix = text[start:match.start()].rstrip()
+            day_first = re.search(r"\b(?:due|by|on|until|before|after)\W*$", prefix, re.I)
+            time_after = re.match(r"\s*[ap]\.?m\b", text[following.end():], re.I)
+            points_after = re.match(r"\s*(?:points?|pts?)\b", text[following.end():], re.I)
+            if not (day_first or time_after or points_after):
+                match = following
         yield match
         start = match.end()
 
@@ -379,7 +384,8 @@ def dated(claim, quote, passage):
                 return False
             subject = LABEL.search(part)
             other = subject and not share and any(name == subject[1].lower() for name, _ in labels(text))
-            follows = not more - NEWS or not OWNED.search(text) and not OTHER_ITEM.search(text) and (
+            another_item = any(terms(m[0]) & more for m in OTHER_ITEM.finditer(text))
+            follows = not more - NEWS or not OWNED.search(text) and not another_item and (
                 not names_item(part, text) or CONTINUES.match(text) or CHANGED.search(text))
             if share < 1 and (other or not follows) and rivals(claim, value, passage):
                 return False

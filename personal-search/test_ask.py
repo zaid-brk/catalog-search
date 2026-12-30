@@ -144,7 +144,8 @@ class Grounding(unittest.TestCase):
     def test_deadline_changes_keep_their_subject(self):
         original = "Lab 4 is due November 6 at 11:59 PM. "
         for change in ("The actual due date is", "Professor Smith is accepting submissions until",
-                       "Because of the outage we are giving everyone until", "Because the server is down please submit by"):
+                       "Due to the lab outage, the new deadline is",
+                       "Because of a lab outage we are giving everyone until", "Because the server is down please submit by"):
             with self.subTest(change=change):
                 self.assertTrue(self.supported("Lab 4 is due on November 13.", "When is lab 4 due?",
                                                text=original + change + " November 13."))
@@ -162,6 +163,16 @@ class Grounding(unittest.TestCase):
             self.assertIsNone(self.supported("Due November 20.", "When is it due?", text=text))
             self.assertTrue(self.supported("Due November 6.", "When is it due?", text=text))
         self.assertEqual(grounding.values("Lab 4 November 6"), {"4", "11/6"})
+
+    def test_item_number_before_month_is_not_a_day(self):
+        for noun in ("Essay", "Exercise", "Test", "Worksheet", "Lab"):
+            for gap in (" ", "\n"):
+                subject = f"{noun} 4"
+                for day in (4, 6):
+                    with self.subTest(subject=subject, gap=gap, day=day):
+                        found = self.supported(f"{subject} is due November {day}.", f"When is {subject} due?",
+                                               text=f"{subject}{gap}November 6", context=subject)
+                        self.assertEqual(bool(found), day == 6)
 
     def test_ordinary_dates_still_pass(self):
         for claim, text in [

@@ -283,6 +283,19 @@ class Discovery(Search):
         self.assertEqual(self.names(session, "the lecture about process cleanup")[0], "L07.pptx")
         self.assertEqual(self.names(session, "process cleanup")[0], "Study guide.md")
 
+    def test_named_kind_does_not_lift_unrelated_files(self):
+        """Here "lecture" is the subject. Decks about something else must not bury the syllabus."""
+        self.write("Syllabus.md", "Attendance is expected. Missing more than two class meetings lowers your grade by a letter.")
+        for i, (title, text) in enumerate([("Deadlock", "Four conditions must hold at once."), ("Paging", "Page tables map addresses."),
+                                           ("Scheduling", "Round robin gives each job a time slice."),
+                                           ("Sockets", "A server listens and accepts connections.")], 1):
+            deck(self.folder / f"L0{i}.pptx", [title, f"{title}\n{text}"])
+        self.assertEqual(self.names(self.session(), "penalty for skipping lecture")[0], "Syllabus.md")
+
+    def test_slides_name_a_deck(self):
+        self.assertEqual([discover.named_kinds(term) for term in lexical.query_terms("slides lecture decks pdf zombie")],
+                         [{"slides"}, {"slides"}, {"slides"}, {"pdf"}, set()])
+
 
 class Parsing(unittest.TestCase):
     def test_dates(self):

@@ -32,6 +32,12 @@ QUESTION = re.compile(r"^\s*(?:who|what|when|why|how|which|does|do|did|is|are|ca
 # With only these and a date or file type, a search is for any such file.
 ANY = re.compile(r"\b(?:all|s|documents?|files?|notes?|(?:any|every|some)?things?|stuff|modified|edited|changed|saved|recent|new)\b", re.I)
 
+
+def named_kinds(term):
+    """Kinds a search term asks for. Terms are stemmed, so "slide" arrives as "slid"."""
+    return {kind for pattern, kind in KINDS if pattern.search(term) or pattern.search(term + "e")}
+
+
 Query = namedtuple("Query", "text words terms kinds period corrected subject")
 
 
@@ -144,7 +150,7 @@ class Catalog:
         found = np.zeros((len(query.terms), len(self.docs)), dtype=bool)
         for i, term in enumerate(query.terms):
             short = {term[:n] for n in range(4, len(term))} if term.isalpha() else set()
-            typed = {kind for pattern, kind in KINDS if pattern.search(term)}
+            typed = named_kinds(term)
             for j, names in enumerate(fields):
                 found[i, j] = term in names or bool(short & names) or bool(
                     typed and self.matches_kind(self.info[j], typed))
@@ -182,9 +188,13 @@ class Catalog:
                 spread[np.unique(self.owner[rows])] += weight
         spread /= total or 1
         named, titled = self.naming(query, self.names), self.naming(query, self.titles)
+        kind = np.array([self.matches_kind(doc, query.kinds) for doc in self.info])
+        # The right kind counts for more when the document also has the other words. "Lecture" alone fits every deck.
+        rest = [term for term in query.terms if not named_kinds(term)]
+        fit = kind * self.per_document(self.keywords.score(rest)[1]) if rest else kind
         return passage, dict(best=best, spread=spread, nearest=self.per_document(similarity, -1),
                              covered=self.per_document(coverage), named=named, whole=named > 0.99, titled=titled,
-                             kind=np.array([self.matches_kind(doc, query.kinds) for doc in self.info]),
+                             kind=kind, fit=fit,
                              period=np.array([self.matches_period(doc, query.period) for doc in self.info]))
 
     @staticmethod
@@ -201,7 +211,7 @@ class Catalog:
         return max(0.0, 1 - away / 10)
 
 
-WEIGHTS = dict(best=1.0, spread=0.25, named=0.4, whole=0.6, titled=0.15, kind=0.3, period=0.35)
+WEIGHTS = dict(best=1.0, spread=0.25, named=0.4, whole=0.6, titled=0.15, kind=0.12, fit=0.15, period=0.35)
 
 
 def close(query, features):

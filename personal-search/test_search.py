@@ -274,6 +274,15 @@ class Discovery(Search):
         self.assertEqual(path.stat().st_size, before.st_size)
         self.assertNotIn("packing.txt", self.names(session, "rain jacket"))
 
+    def test_named_kind_beats_repeated_words(self):
+        """A study guide repeats the words of the search. The lecture mentions them once."""
+        deck(self.folder / "L07.pptx", ["Zombie processes",
+                                       "Zombie prevention\nThe parent calls wait to reap each child process. The kernel finishes the cleanup."])
+        self.write("Study guide.md", "Process cleanup\n\n_exit ends the process without normal cleanup such as flushing buffers.")
+        session = self.session()
+        self.assertEqual(self.names(session, "the lecture about process cleanup")[0], "L07.pptx")
+        self.assertEqual(self.names(session, "process cleanup")[0], "Study guide.md")
+
 
 class Parsing(unittest.TestCase):
     def test_dates(self):

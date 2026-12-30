@@ -201,7 +201,7 @@ class Catalog:
         return max(0.0, 1 - away / 10)
 
 
-WEIGHTS = dict(best=1.0, spread=0.25, named=0.4, whole=0.6, titled=0.15, kind=0.12, period=0.35)
+WEIGHTS = dict(best=1.0, spread=0.25, named=0.4, whole=0.6, titled=0.15, kind=0.3, period=0.35)
 
 
 def close(query, features):

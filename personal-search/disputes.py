@@ -36,6 +36,8 @@ def words(text):
 
 # Interchangeable words for the thing itself. "The database final exam" is "the database final".
 SAME = words("report assignment submission writeup deliverable exam")
+# "Tuition must be paid" and "the tuition payment" are about the same thing.
+ACTIONS = words("pay paid payment payments register registration apply application applications enroll enrollment renew renewal")
 ITEMS = SAME | words("lab homework hw project quiz midterm test essay paper proposal presentation problem")
 DUE = words("due deadline submit submission turn hand upload close closes")
 VERSIONS = grounding.NEWS | words("original originally old initial initially previous previously latest amended moves current currently recent")
@@ -92,8 +94,8 @@ def holding(claim, quote):
 
 def mislabeled(question, claim, quote):
     """True when a claim about midterm 2 takes its date from the line about midterm 1."""
-    asked, used = grounding.labels(question), moments(claim)
-    holders = [grounding.labels(line) for line, _ in grounding.lines(quote)
+    asked, used = numbered(question), moments(claim)
+    holders = [numbered(line) for line, _ in grounding.lines(quote)
                if any(moments(line)[kind] & used[kind] for kind in used)]
     return bool(holders) and all(any(name == kind and number != value for name, number in asked for kind, value in found)
                                  and not asked & found for found in holders)
@@ -186,11 +188,18 @@ def subject(question, line, item, before):
     if not found - ITEMS:
         # "The lab is due May 4" may sit under a "Kernel lab" heading.
         found |= asked & topic(item["context"] + " " + before) - grounding.terms(item["name"])
-    return found - SAME or found
+    return found - SAME - ACTIONS or found - SAME or found
+
+
+def numbered(text):
+    """Numbered things of any kind, such as journal 2, besides the usual labs and chapters."""
+    pairs = re.findall(r"\b([A-Za-z]{3,})\s*#?(\d{1,3})\b(?!\s*%)", grounding.undated(text))
+    return grounding.labels(text) | {(lexical.stem(name.lower()), number) for name, number in pairs
+                                     if name.lower() not in lexical.STOP and lexical.stem(name.lower()) not in GENERIC}
 
 
 def labels(line, item):
-    return grounding.labels(line) or grounding.labels(item["context"]) or grounding.labels(Path(item["name"]).stem)
+    return numbered(line) or grounding.labels(item["context"]) or grounding.labels(Path(item["name"]).stem)
 
 
 def modifiers(line, about):
@@ -228,6 +237,8 @@ def under(about, line, before, rival):
         return True
     if not about & theirs and theirs - GENERIC - SAME - grounding.terms(rival["name"]) - spots(line, set()):
         return False
+    # "Final review: May 3" below "Midterm review: March 3" is its own item.
+    before = [text for text in before if not (about & theirs and any(moments(text).values()))]
     for text in reversed(before):
         if topic(text) & (about | ITEMS):
             return about <= topic(text) | theirs | title
@@ -243,25 +254,27 @@ def same_thing(question, claim, about, line, item, other, before, rival):
         return False
     theirs, wanted = topic(other), topic(question) | topic(line)
     # Lab 3 and lab 4 are different things, unless the answer hides which one it took.
-    asked, ours, rivals = grounding.labels(question), labels(line, item), labels(other, rival)
+    asked, ours, rivals = numbered(question), labels(line, item), labels(other, rival)
     known = grounding.terms(question) | grounding.terms(claim)
-    hidden = bool(modifiers(line, about) - known or ours - asked - grounding.labels(claim))
-    if not asked <= rivals:
+    hidden = bool(modifiers(line, about) - known or ours - asked - numbered(claim))
+    if not grounding.labels(question) <= rivals or any(
+            name == kind and (kind, value) not in asked for name, _ in asked for kind, value in rivals):
         return False
     if not hidden and any(name == kind and number != value for name, number in ours for kind, value in rivals):
         return False
-    shared = ITEMS & wanted & theirs
+    shared = ITEMS & wanted & theirs or ACTIONS & wanted and ACTIONS & theirs
     if ITEMS & wanted and ITEMS & theirs and not shared:
         return False
     due, limit = bool(DUE & wanted), bool((DUE | grounding.NEWS) & theirs) or bool(LIMIT.search(other))
     if not due and DUE & theirs or (not due or not limit) and EVENTS & theirs - wanted:
         return False
-    place = GENERIC | SAME | wanted | VERBS | grounding.terms(" ".join([*Path(rival["name"]).parent.parts, *COURSE.findall(other)]))
+    place = GENERIC | SAME | ACTIONS | wanted | VERBS | grounding.terms(" ".join([*Path(rival["name"]).parent.parts, *COURSE.findall(other)]))
     if (PARTS | ITEMS - SAME) & topic(head(other)) - wanted:
         return False
     left, right = (found - place - lexical.STOP - {t for t in found if t.isdigit()} for found in neighbors(other, about))
     # "The field trip" is not the field report, but "the poster goes" is still the poster.
-    return not (left if not hidden else set()) and not (right and ITEMS & wanted and not shared and not ITEMS & about)
+    return not (left if not hidden else set()) and not (
+        right and (ITEMS | ACTIONS) & wanted and not shared and not (ITEMS | ACTIONS) & about)
 
 
 def specific(item, question, about):

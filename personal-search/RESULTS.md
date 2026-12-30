@@ -14,15 +14,17 @@ Ask now gives no answer when another passage answers the same question with a di
 
 Cases 13, 14, 15 and 17 show the competing passages. Case 16 declines without naming the conflict, because the model's reply fails an earlier check. Case 8 still wrongly declines.
 
-Four more synthetic sets were each written before their first run. The author wrote the first two and an independent reviewer the others.
+Five more synthetic sets were each written before their first run. The author wrote the first two and an independent reviewer the others. The reviewer's second round ran on a revised version.
 
 | First runs on new questions | Before | After |
 | --- | ---: | ---: |
 | Author, 44 questions: wrong or one-sided | 13 | 4 |
 | Reviewer, 17 ambiguous questions: one definite answer | 17 | 5 |
 | Reviewer, 43 answerable questions: right / wrong / declined | 41 / 1 / 1 | 41 / 1 / 1 |
+| Second round, 20 ambiguous questions: one definite answer | 19 | 2 |
+| Second round, 24 answerable questions: right / wrong / declined | 24 / 0 / 0 | 22 / 0 / 2 |
 
-Each miss led to a fix, so later runs on the same questions are not held out. The final code withholds all 17 ambiguous ones and answers 41 of the 43 answerable ones, with none wrong. The reviewer's misses came from ordinary wording such as "Essay: October 6", syllabus tables and "you have until". The rule now treats any other date for the same subject as a conflict unless the line is clearly about something else, such as a draft.
+Each miss led to a fix, so later runs on the same questions are not held out. The final code withholds 36 of the reviewer's 37 ambiguous questions and answers 65 of the 67 answerable ones, with none wrong. The one it misses gives a "choreography showing" at 6 PM when another file says "performances begin 7 PM". The first round's misses came from ordinary wording such as "Essay: October 6", syllabus tables and "you have until". The rule now treats any other date for the same subject as a conflict unless the line is clearly about something else, such as a draft.
 
 One author question still gets "Friday" when another file gives the full date. That is true but partial.
 

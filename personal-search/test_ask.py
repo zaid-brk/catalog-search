@@ -417,6 +417,20 @@ class Ask(unittest.TestCase):
         self.write(Fall_2026__Advising=line)
         self.assertIsNone(self.withheld("When does Spring 2027 registration open?", line))
 
+    def test_neighboring_items_are_not_conflicts(self):
+        self.write(syllabus="| Week | Item | Due |\n| --- | --- | --- |\n| 2 | Reading log 1 | September 9 |\n"
+                            "| 4 | Reading log 2 | September 23 |",
+                   reviews="Midterm exam review session: October 19 at 5 PM.\nFinal exam review session: December 9 at 5 PM.",
+                   camp="The camp application is due January 12.", tour="The camp orientation is January 20.")
+        self.assertIsNone(self.withheld("When is reading log 2 due?", "Reading log 2 is due September 23."))
+        self.assertIsNone(self.withheld("When is the midterm exam review session?",
+                                        "The midterm exam review session is October 19 at 5 PM."))
+        self.assertIsNone(self.withheld("When is the camp application due?", "The camp application is due January 12."))
+        self.write(bill="Tuition payment deadline: January 12.", email="Remember that tuition must be paid by January 19.",
+                   log="Reading log 2 is due September 25.")
+        self.assertEqual(len(self.withheld("When is the tuition payment deadline?", "The tuition payment deadline is January 12.")), 2)
+        self.assertEqual(len(self.withheld("When is reading log 2 due?", "Reading log 2 is due September 23.")), 2)
+
     def test_a_document_can_correct_itself(self):
         fixed = "Correction: the archive paper is due November 30, not November 20."
         self.write(syllabus="The archive paper is due November 20.\n" + fixed)

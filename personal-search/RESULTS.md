@@ -1,5 +1,13 @@
 # Personal search measurements
 
+## Standalone app, December 30, 2026
+
+Version 0.2.0 on an M2 Pro with macOS 26.6. The benchmark gives the same results with the packaged Python 3.13, libraries and model as with the development setup: 35 of 40 searches first, 40 in the top three, and Ask 11 answered and 9 declined.
+
+The app leaves out PyTorch, which only sped up the first index of a large folder. Encoding now uses four threads instead. For 600 passages of 20 to 150 words that took 9.2 seconds, against 23.9 seconds before, and no vector value moved by more than 0.0000002. Peak memory rose from 1.2 to 1.5 GB. One search query still takes 8 ms.
+
+ONNX Runtime was measured too and is not used. Version 1.32.0 encodes about as fast, but its macOS build includes Microsoft telemetry that is on by default, and it needs a second copy of the model.
+
 ## Conflicting answers, December 30, 2026
 
 Ask now gives no answer when another passage answers the same question with a different date, time or place, unless the question picks a term, course or version. Same machine, offline, with the on-device model. "Before" is `a00ed98`, described in the next section.

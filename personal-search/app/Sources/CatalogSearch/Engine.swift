@@ -5,13 +5,18 @@ struct Setup {
     let python, tool, index: URL
 
     static let shared: Setup = {
-        let info = Bundle.main.infoDictionary ?? [:]
+        // The app carries everything it needs.
         let environment = ProcessInfo.processInfo.environment
-        let repository = URL(fileURLWithPath: info["CatalogRepository"] as? String ?? environment["CATALOG_REPOSITORY"] ?? "/")
-        let python = info["CatalogPython"] as? String ?? environment["CATALOG_PYTHON"] ?? ""
+        var repository = Bundle.main.resourceURL ?? URL(fileURLWithPath: "/")
+        var python = repository.appending(path: "python-runtime/bin/python3.13")
+        #if DEBUG
+        // For "swift run" in a clone. A released app must only run its own code.
+        if let path = environment["CATALOG_REPOSITORY"] { repository = URL(fileURLWithPath: path) }
+        if let path = environment["CATALOG_PYTHON"] { python = URL(fileURLWithPath: path) }
+        #endif
         let support = environment["CATALOG_DATA"].map { URL(fileURLWithPath: $0) }
             ?? URL.applicationSupportDirectory.appending(path: "Catalog Search")
-        return Setup(python: URL(fileURLWithPath: python),
+        return Setup(python: python,
                      tool: repository.appending(path: "personal-search/search.py"),
                      index: support.appending(path: "index"))
     }()
@@ -21,11 +26,12 @@ struct Setup {
     /// The search tool never needs the network, so macOS denies it.
     func process(_ arguments: [String]) throws -> Process {
         guard FileManager.default.isExecutableFile(atPath: python.path), FileManager.default.fileExists(atPath: tool.path) else {
-            throw Failure(message: "The search tool is missing. Build the app again.")
+            throw Failure(message: "Part of Catalog Search is missing. Install the app again.")
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
-        process.arguments = ["-p", "(version 1)(allow default)(deny network*)", python.path, tool.path] + arguments
+        process.arguments = ["-p", "(version 1)(allow default)(deny network*)", python.path, "-E", "-s", "-B", tool.path] + arguments
+        // -E, -s and -B ignore other Python settings and packages, and leave the signed app unchanged.
         process.currentDirectoryURL = URL(fileURLWithPath: "/")
         return process
     }
@@ -82,7 +88,7 @@ final class Engine {
 
     func request(_ action: String, _ text: String = "") async -> Reply {
         if process?.isRunning != true {
-            do { try start() } catch { return .failed("The search tool is missing. Build the app again.") }
+            do { try start() } catch { return .failed("Part of Catalog Search is missing. Install the app again.") }
         }
         last += 1
         let id = last

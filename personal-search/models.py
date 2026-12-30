@@ -12,7 +12,9 @@ import chunks
 HUB = Path.home() / ".cache/huggingface/hub"
 NAME = "sentence-transformers/all-MiniLM-L6-v2"
 REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
-DEFAULT = HUB / "models--sentence-transformers--all-MiniLM-L6-v2/snapshots" / REVISION
+# The packaged app carries its own copy.
+BUNDLED = Path(__file__).resolve().parents[1] / "model"
+DEFAULT = BUNDLED if BUNDLED.is_dir() else HUB / "models--sentence-transformers--all-MiniLM-L6-v2/snapshots" / REVISION
 FILES = ("config.json", "model.safetensors", "tokenizer.json", "1_Pooling/config.json")
 # Loading PyTorch costs seconds, so use it only for large batches.
 BULK = 1500

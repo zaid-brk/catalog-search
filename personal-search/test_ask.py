@@ -132,6 +132,37 @@ class Grounding(unittest.TestCase):
         self.assertTrue(self.supported("The final exam is at 17:00.", "When is the final exam?",
                                        text="13:30: Review\n17:00: Final exam"))
 
+    def test_date_first_rows_keep_their_items(self):
+        for gap in (" - ", " ", ", ", "\t", " | "):
+            text = f"November 6{gap}Homework 1\nNovember 13{gap}Quiz 1"
+            for item, day in (("Homework 1", 6), ("Quiz 1", 13)):
+                for date in (6, 13):
+                    with self.subTest(gap=gap, item=item, date=date):
+                        found = self.supported(f"{item} is due on November {date}.", f"When is {item} due?", text=text)
+                        self.assertEqual(bool(found), date == day)
+
+    def test_deadline_changes_keep_their_subject(self):
+        original = "Lab 4 is due November 6 at 11:59 PM. "
+        for change in ("The actual due date is", "Professor Smith is accepting submissions until",
+                       "Because of the outage we are giving everyone until", "Because the server is down please submit by"):
+            with self.subTest(change=change):
+                self.assertTrue(self.supported("Lab 4 is due on November 13.", "When is lab 4 due?",
+                                               text=original + change + " November 13."))
+        for change in ("The quiz deadline is", "The quiz due date is", "The deadline for the quiz is",
+                       "The quiz is accepting submissions until", "Quiz 2 is accepting submissions until",
+                       "For the essay we are giving everyone until", "For Quiz 2, please submit by"):
+            with self.subTest(change=change):
+                self.assertIsNone(self.supported("Lab 4 is due on November 13.", "When is lab 4 due?",
+                                                 text=original + change + " November 13."))
+
+    def test_day_before_month_with_a_number_after_it(self):
+        for gap in (" ", "\n"):
+            text = f"Due 6 November{gap}20 points"
+            self.assertEqual(grounding.values(text), {"11/6", "20 point"})
+            self.assertIsNone(self.supported("Due November 20.", "When is it due?", text=text))
+            self.assertTrue(self.supported("Due November 6.", "When is it due?", text=text))
+        self.assertEqual(grounding.values("Lab 4 November 6"), {"4", "11/6"})
+
     def test_ordinary_dates_still_pass(self):
         for claim, text in [
                 ("The exam is at 5 PM.", "The exam is at 5 PM: bring an ID."),

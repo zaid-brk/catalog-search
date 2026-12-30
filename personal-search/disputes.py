@@ -28,10 +28,11 @@ COURSE = re.compile(r"\b[A-Z]{2,5}[\s-]?\d{3}\b")
 LIMIT = re.compile(r"\b(?:by|until|till|before|through)\b", re.I)
 # "Quiz 1", "labs 3 and 4", "WebAssign 12.1-12.3" and "Part A/B", but not "the lab I missed" or "lab w/ partner".
 # "Quiz 2 - 10 points" and "homework 2, 25 points" name one thing, so a dash must be tight and a list needs its "and".
+# "Journal 3 questions" is still journal 3, so amounts only end a list.
 JOIN = r"(?:\s*(?:and|or|to|through|&)\s*|[/-])"
 AMOUNTS = r"(?!\s*(?:%|(?:points?|pts?|percent|minutes?|mins?|hours?|hrs?|pages?|words?|questions?)\b))"
-COUNTED, LETTERED = (re.compile(rf"\b({name})\s*#?({one}(?:(?:\s*,\s*{one})*,?{JOIN}{one})?){AMOUNTS}") for name, one in [
-    (r"[A-Za-z]{2,}", r"\d{1,2}(?:\.\d+)*\b"),
+COUNTED, LETTERED = (re.compile(rf"\b({name})\s*#?({one}(?!\s*%)(?:(?:\s*,\s*{one})*,?{JOIN}{one}{AMOUNTS})?)") for name, one in [
+    (r"(?!worth|only|least|most|about|over|under|within)[A-Za-z]{2,}", r"\d{1,2}(?:\.\d+)*\b"),
     (rf"(?i:(?:{grounding.ITEM}|group|option|essay|form)s?)\s", r"[A-HJ-Zb-hj-vxz]\b(?!['\u2019]|[-.]\w)")])
 WHERE = re.compile(r"\bwhere\b|\b(?:what|which)\s+(?:room|building|hall|place|location)\b", re.I)
 DAY_ONLY = re.compile(r"\b(?:what|which)\s+(?:day|date|month|weekday)\b", re.I)

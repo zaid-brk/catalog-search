@@ -112,7 +112,7 @@ The model only drafts an answer. Code then checks each line against your documen
 - If the question names a course, person or number, the source of each line must mention it. A comparison may take each side from a different source.
 - The quote cannot reverse the line, and cannot sit under a label such as "obsolete" or before a condition such as "only if approved".
 - Text matching common patterns of instructions to a model is not sent to it. Unusual wording can get through. The document can still count as a disagreement.
-- If another passage in your library answers the same question with a different date, time or place, there is no answer. You get the competing passages instead. Name the term, course or version ("revised", "original") to pick one. Other numbers, such as points, are compared only among the closest passages, and different people's names are not compared.
+- If Ask finds another passage in your library that answers the same question with a different date, time or place, it gives no answer. You get the competing passages instead. It compares words, so it can miss a conflict that never names the same thing. Name the term, course or version ("revised", "original") to pick one. Other numbers, such as points, are compared only among the closest passages, and different people's names are not compared.
 - Sources are checked again after the model finishes. If one changed or was removed, there is no answer.
 
 These checks compare words, not meaning. An answer can pass and still be incomplete, mix up who did what, or come from a practice exam instead of a syllabus. Read the quote under it. Long comparisons, calculations and whole-document summaries are weak.

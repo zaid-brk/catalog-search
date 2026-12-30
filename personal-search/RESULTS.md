@@ -14,13 +14,23 @@ Ask now gives no answer when another passage answers the same question with a di
 
 Cases 13, 14, 15 and 17 show the competing passages. Case 16 declines without naming the conflict, because the model's reply fails an earlier check. Case 8 still wrongly declines.
 
-Two more synthetic sets, 24 and 20 questions, were each written before the new code first ran on them. The previous version gave a wrong or one-sided answer to 13 of the 44. The first runs of the new code gave 3: a room, an extension and a section number. Those led to fixes, so the later result of none is not held out. One answer says "Friday" when another file gives the full date, which is true but partial. Three answerable questions decline, the same as before. One more, about office hours, also declines and was not graded.
+Four more synthetic sets were each written before their first run. The author wrote the first two and an independent reviewer the others.
+
+| First runs on new questions | Before | After |
+| --- | ---: | ---: |
+| Author, 44 questions: wrong or one-sided | 13 | 4 |
+| Reviewer, 17 ambiguous questions: one definite answer | 17 | 5 |
+| Reviewer, 43 answerable questions: right / wrong / declined | 41 / 1 / 1 | 41 / 1 / 1 |
+
+Each miss led to a fix, so later runs on the same questions are not held out. The final code withholds all 17 ambiguous ones and answers 41 of the 43 answerable ones, with none wrong. The reviewer's misses came from ordinary wording such as "Essay: October 6", syllabus tables and "you have until". The rule now treats any other date for the same subject as a conflict unless the line is clearly about something else, such as a draft.
+
+One author question still gets "Friday" when another file gives the full date. That is true but partial.
 
 On 94 private questions about real course files, the counts of complete, partial and declined answers did not change. None of those questions triggered a disagreement, so they only show that ordinary answers survive.
 
 File results are unchanged at 35 of 40 first and 40 of 40 in the top three. With 5,020 files they are 35 and 39.
 
-The comparison is made of word rules. It can miss a conflict phrased very differently, and it can hold back an answer when two passages only look like they are about the same thing.
+The comparison is made of word rules. It can miss a conflict that names the thing differently, and it can hold back an answer when two passages only look like they are about the same thing.
 
 ## Two semesters, December 30, 2026
 

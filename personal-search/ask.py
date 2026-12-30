@@ -265,12 +265,14 @@ def answer(session, question, generate_answer=None, **filters):
         # The source of each line must be about what was asked. Only a comparison may
         # take its subjects from different sources.
         named = grounding.terms(text) & asked if COMPARE.search(question) else asked
-        usable = [item for item in offered if not missing(named, around[id(item)]) and not disputes.out_of_term(question, item)]
+        usable = [item for item in offered if not missing(named, around[id(item)]) and (
+            not disputes.out_of_term(question, item, "") or not disputes.out_of_term(question, item, item["text"]))]
         hinted = [offered[choice - 1]] if choice and choice <= len(offered) else []
         proof = grounding.support(text, question, [item for item in usable if item in hinted]) or (
             grounding.support(text, question, usable))
         citation = proof and locate(*proof)
-        if not citation:
+        if not citation or disputes.out_of_term(
+                question, proof[0], disputes.holding(text, citation["quote"])) or disputes.mislabeled(question, text, citation["quote"]):
             continue
         # List items rarely repeat the question, so trust the passage that held the
         # first claim. Text from elsewhere must mention most of what was asked.

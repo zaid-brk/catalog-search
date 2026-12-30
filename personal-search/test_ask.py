@@ -388,6 +388,52 @@ class Ask(unittest.TestCase):
         self.assertEqual(self.withheld("When is the practical?", first), [first, second])
         self.assertIsNone(self.withheld("When is the practical for section 502?", second))
 
+    def test_many_ways_to_write_another_date(self):
+        claim = "The essay is due October 2."
+        question = "When is the essay due?"
+        # The class fixture has a history essay with another date.
+        (self.folder / "essay.txt").unlink()
+        for line in ["Professor Kim says the essay is due October 6.", "Canvas reminder: essay due October 6.",
+                     "Submit your essay on Gradescope by October 6.", "Essay: October 6", "Essay - October 6",
+                     "Hi all, you now have until October 6 to hand in the essay.", "Don't forget: essays must be in by October 6.",
+                     "I'm giving everyone until October 6 for the essay.", "We will accept essays through October 6.",
+                     "The essay can be turned in as late as October 6 without penalty.", "| Essay | October 6 |"]:
+            self.write(one=claim, two=line)
+            self.assertEqual(self.withheld(question, claim), [claim, line], line)
+        for line in ["The essay draft is due October 6.", "The essay workshop is October 6.", "Essays are returned October 16.",
+                     "The lab essay outline is due October 6.", "After the essay, the quiz is due October 9."]:
+            self.write(one=claim, two=line)
+            self.assertIsNone(self.withheld(question, claim), line)
+
+    def test_tables_that_disagree(self):
+        table = "| Assignment | Due |\n| --- | --- |\n| Policy brief | {} |\n| Field memo | November 2 |"
+        self.write(syllabus=table.format("October 12"), dates=table.format("October 19"))
+        for day in ("October 12", "October 19"):
+            self.assertEqual(len(self.withheld("When is the policy brief due?", f"The policy brief is due {day}.")), 2)
+        self.assertIsNone(self.withheld("When is the field memo due?", "The field memo is due November 2."))
+
+    def test_text_can_name_another_term_than_its_folder(self):
+        line = "Spring 2027 registration opens November 5."
+        self.write(Fall_2026__Advising=line)
+        self.assertIsNone(self.withheld("When does Spring 2027 registration open?", line))
+
+    def test_a_document_can_correct_itself(self):
+        fixed = "Correction: the archive paper is due November 30, not November 20."
+        self.write(syllabus="The archive paper is due November 20.\n" + fixed)
+        self.assertIsNone(self.withheld("When is the archive paper due?", fixed))
+        self.assertIsNotNone(self.withheld("When is the archive paper due?", "The archive paper is due November 20."))
+
+    def test_a_room_under_its_title(self):
+        self.write(flyer="Chess Club kickoff\nSeptember 3 at 6 PM, Wisenbaker 236.",
+                   email="The Chess Club kickoff now takes place in Zachry 244 instead.")
+        self.assertEqual(len(self.withheld("Where is the Chess Club kickoff?", "The Chess Club kickoff is in Zachry 244.")), 2)
+
+    def test_a_date_belongs_to_its_number(self):
+        self.write(exams="Midterm 1: September 24\nMidterm 2: November 5")
+        question = "What was the original date of midterm 2?"
+        self.assertEqual(self.withheld(question, "The original date of midterm 2 was September 24."), [])
+        self.assertIsNone(self.withheld("When is midterm 2?", "Midterm 2 is November 5."))
+
     def test_courses_times_and_places(self):
         self.write(BIO_201__Exam="The midterm is on October 5 at 9 AM in Rudder 301.",
                    GEO_150__Exam="The midterm is on October 7 at 9 AM in Kyle 205.",

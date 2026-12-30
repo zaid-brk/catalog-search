@@ -19,12 +19,13 @@ SHORT = dict(fa="fall", sp="spring", su="summer", autumn="fall")
 YEAR = re.compile(r"(?<![\d/])20[2-4]\d(?!\d)")
 ORIGINAL = re.compile(r"(?<![a-z])(?:original(?:ly)?|old|initial(?:ly)?|previous(?:ly)?|superseded|outdated|obsolete|formerly)(?![a-z])", re.I)
 REVISED = re.compile(r"(?<![a-z])(?:revis(?:ed?|ions?)|updated?|correct(?:ed|ions?)|amend(?:ed|ments?)|extended|extensions?|postponed|"
-                     r"delayed|pushed|reschedul(?:ed?|ing)|moved?|moves|changed|now|new|latest|instead)(?![a-z])", re.I)
+                     r"delayed|pushed|reschedul(?:ed?|ing)|moved?|moves|changed|now|new|latest|current(?:ly)?|most recent|instead)(?![a-z])", re.I)
 REPLACES = re.compile(r"\b(?:this|these|it)\s+(?:\w+\s+){0,2}(?:replaces?|supersedes?)\b", re.I)
 NAMED = re.compile(r"\b(?:according to|based on|per)\s+(?:the\s+|my\s+|our\s+)?(.+)|"
                    r"\b(?:in|on|from)\s+(?:the|my|our)\s+((?:[\w-]+\s+){0,3}?(?:schedule|syllabus|announcement|notice|calendar|"
                    r"rubric|handout|email|notes|slides|file|document|pdf))\b", re.I)
 COURSE = re.compile(r"\b[A-Z]{2,5}[\s-]?\d{3}\b")
+LIMIT = re.compile(r"\b(?:by|until|till|before|through)\b", re.I)
 WHERE = re.compile(r"\bwhere\b|\b(?:what|which)\s+(?:room|building|hall|place|location)\b", re.I)
 DAY_ONLY = re.compile(r"\b(?:what|which)\s+(?:day|date|month|weekday)\b", re.I)
 
@@ -37,7 +38,14 @@ def words(text):
 SAME = words("report assignment submission writeup deliverable exam")
 ITEMS = SAME | words("lab homework hw project quiz midterm test essay paper proposal presentation problem")
 DUE = words("due deadline submit submission turn hand upload close closes")
-VERSIONS = grounding.NEWS | words("original originally old initial initially previous previously latest amended moves")
+VERSIONS = grounding.NEWS | words("original originally old initial initially previous previously latest amended moves current currently recent")
+# A line with one of these is about another step, not the due date.
+EVENTS = words("discuss discussed discussion open opens opened release released assign assigned post posted available grade graded "
+               "grades return returned feedback review reviewed reviewing session workshop talk talked office hours start starts begin begins")
+# Words that make another item out of the same subject, such as "essay draft".
+PARTS = words("draft outline practice sample mock makeup bibliography checkpoint milestone demo slides video rough peer optional "
+              "handout rubric topic topics solution solutions guide group party trip")
+VERBS = words("finish complete accept send bring returning get have give giving")
 GENERIC = DUE | VERSIONS | words(
     "start starts begin begins held hold scheduled takes take place meet meets please reminder must need no later than "
     "time day week noon midnight tonight room building hall location located according sharp still") | words(" ".join(SEASONS))
@@ -61,20 +69,34 @@ def compatible(one, two):
     return any(all(a is None or b is None or a == b for a, b in zip(x, y)) for x in one for y in two)
 
 
-def term(item):
-    """The term a passage belongs to. The path is the best evidence, then its headings, then its text."""
-    return seasons(item["name"]) or seasons(item["context"]) or {
+def term(item, line=""):
+    """The term a passage belongs to. "Spring 2027 registration" in a fall folder is about spring.
+
+    Otherwise the path is the best evidence, then its headings, then its text.
+    """
+    return seasons(line) or seasons(item["name"]) or seasons(item["context"]) or {
         found for found in seasons(item["text"]) if found[1]}
 
 
-def out_of_term(question, item):
-    """True when the question names a term and this passage belongs to another."""
-    wanted, own = asked_terms(question), term(item)
-    # "Silent Spring" and "the Arab Spring" are not semesters.
-    titles = re.findall(rf"\b([a-z]+ (?:{'|'.join(SEASONS)}))\b(?!\s*'?\d)", question.lower())
-    titled = any(title in " ".join(item["text"].lower().split()) for title in titles if title.split()[0] not in lexical.STOP | {
-        "last", "next", "previous", "past", "original", "revised", "new"})
-    return bool(wanted and own) and not titled and not compatible(wanted, own)
+def out_of_term(question, item, line):
+    """True when the question names a term and this text belongs to another."""
+    wanted, own = asked_terms(question), term(item, line)
+    return bool(wanted and own) and not compatible(wanted, own)
+
+
+def holding(claim, quote):
+    """The lines of a quote that carry the claim's values, or all of it when it has none."""
+    found = [line for line, _ in grounding.lines(quote) if grounding.values(claim) & grounding.values(line)]
+    return " ".join(found) or quote
+
+
+def mislabeled(question, claim, quote):
+    """True when a claim about midterm 2 takes its date from the line about midterm 1."""
+    asked, used = grounding.labels(question), moments(claim)
+    holders = [grounding.labels(line) for line, _ in grounding.lines(quote)
+               if any(moments(line)[kind] & used[kind] for kind in used)]
+    return bool(holders) and all(any(name == kind and number != value for name, number in asked for kind, value in found)
+                                 and not asked & found for found in holders)
 
 
 def version(line, item):
@@ -139,11 +161,11 @@ def spots(text, known):
 
 
 def statements(item):
-    """Each dated or placed line with the two lines before it."""
+    """Each line cleaned and as written, with the two lines before it."""
     rows = [line for line, _ in grounding.lines(item["text"])]
     for i, line in enumerate(rows):
         if len(line) < 400 and not grounding.DIRECTIVE.search(line):
-            yield line, " ".join(rows[max(0, i - 2):i])
+            yield clean(line), line, rows[max(0, i - 2):i]
 
 
 def head(line):
@@ -178,11 +200,48 @@ def modifiers(line, about):
     return topic(text[:max(starts)]) - about - GENERIC - SAME if starts else set()
 
 
-def same_thing(question, claim, about, line, item, other, before, rival):
-    """True when another line answers the question about the same thing."""
-    theirs, wanted = topic(other), topic(question) | topic(line)
-    if not about <= theirs | topic(rival["context"] + " " + before) | topic(Path(rival["name"]).stem):
+def neighbors(line, about):
+    """Words that touch the subject on each side, as in "shell lab demo"."""
+    text = grounding.undated(line)
+    found = [(lexical.stem(m[0].lower()), m.start(), m.end()) for m in lexical.WORD.finditer(text)]
+    before, after = set(), set()
+    for left, right in zip(found, found[1:]):
+        if text[left[2]:right[1]].strip(" -"):
+            continue
+        if right[0] in about and left[0] not in about:
+            before.add(left[0])
+        if left[0] in about and right[0] not in about:
+            after.add(right[0])
+    return before, after
+
+
+def clean(line):
+    """Drop phrases that only look like a denial, and dates a correction rules out."""
+    line = re.sub(r"\b(?:do not|don['\u2019]?t|never) forget\b|\b(?:no|not) later than\b|\bwithout (?:a )?(?:penalty|losing)\b", " ", line, flags=re.I)
+    return re.sub(r",?\s+(?:and )?(?:not|instead of|rather than)\s+(?:on\s+)?(?=[A-Z\d]).*", "", line)
+
+
+def under(about, line, before, rival):
+    """True when the subject is in the line, or in the nearest line or heading above a line that names nothing."""
+    theirs, title = topic(line), topic(rival["context"]) | topic(Path(rival["name"]).stem)
+    if about <= theirs:
+        return True
+    if not about & theirs and theirs - GENERIC - SAME - grounding.terms(rival["name"]) - spots(line, set()):
         return False
+    for text in reversed(before):
+        if topic(text) & (about | ITEMS):
+            return about <= topic(text) | theirs | title
+    return about <= theirs | title
+
+
+def same_thing(question, claim, about, line, item, other, before, rival):
+    """True unless something shows that another line about the subject means a different thing.
+
+    People announce dates in too many ways to require a known phrasing.
+    """
+    if not under(about, other, before, rival):
+        return False
+    theirs, wanted = topic(other), topic(question) | topic(line)
     # Lab 3 and lab 4 are different things, unless the answer hides which one it took.
     asked, ours, rivals = grounding.labels(question), labels(line, item), labels(other, rival)
     known = grounding.terms(question) | grounding.terms(claim)
@@ -191,14 +250,18 @@ def same_thing(question, claim, about, line, item, other, before, rival):
         return False
     if not hidden and any(name == kind and number != value for name, number in ours for kind, value in rivals):
         return False
-    if ITEMS & wanted and ITEMS & theirs and not ITEMS & wanted & theirs:
+    shared = ITEMS & wanted & theirs
+    if ITEMS & wanted and ITEMS & theirs and not shared:
         return False
-    # The day a lab was handed out or discussed does not contradict its due date.
-    if DUE & wanted and not (DUE | grounding.NEWS) & (theirs | topic(rival["context"])) or DUE & theirs and not DUE & wanted:
+    due, limit = bool(DUE & wanted), bool((DUE | grounding.NEWS) & theirs) or bool(LIMIT.search(other))
+    if not due and DUE & theirs or (not due or not limit) and EVENTS & theirs - wanted:
         return False
-    extra = topic(head(other)) - wanted - GENERIC - SAME - grounding.terms(
-        " ".join([*Path(rival["name"]).parent.parts, *COURSE.findall(other)]))
-    return not extra - (modifiers(other, about) if hidden else set())
+    place = GENERIC | SAME | wanted | VERBS | grounding.terms(" ".join([*Path(rival["name"]).parent.parts, *COURSE.findall(other)]))
+    if (PARTS | ITEMS - SAME) & topic(head(other)) - wanted:
+        return False
+    left, right = (found - place - lexical.STOP - {t for t in found if t.isdigit()} for found in neighbors(other, about))
+    # "The field trip" is not the field report, but "the poster goes" is still the poster.
+    return not (left if not hidden else set()) and not (right and ITEMS & wanted and not shared and not ITEMS & about)
 
 
 def specific(item, question, about):
@@ -209,7 +272,7 @@ def specific(item, question, about):
 
 def settled(question, about, line, item, rival_line, rival):
     """True when the question itself says to use our statement and not the rival."""
-    wanted, ours, theirs = asked_terms(question), term(item), term(rival)
+    wanted, ours, theirs = asked_terms(question), term(item, line), term(rival, rival_line)
     elsewhere = bool(ours and theirs) and not compatible(ours, theirs)
     if wanted and theirs and not compatible(wanted, theirs):
         return not ours or compatible(wanted, ours)
@@ -239,6 +302,10 @@ def settled(question, about, line, item, rival_line, rival):
         others = grounding.terms(" ".join([Path(rival["name"]).stem, rival["context"]]))
         if grounding.absent(cited, others) - grounding.absent(cited, own):
             return True
+    # An unmarked update in the same folder, such as "Midterm 2 has moved", may be about this course.
+    if Path(item["name"]).parent == Path(rival["name"]).parent and other == "revised" and mine != "revised" and not COURSE.search(
+            " ".join([rival["name"], rival["context"], rival["text"]])):
+        return False
     chosen = grounding.terms(grounding.undated(question)) - about - GENERIC - ITEMS
     chosen -= {word for word in chosen if any(word == str(year) for _, year in wanted)}
     return bool(grounding.absent(chosen, rest) - grounding.absent(chosen, place))
@@ -253,7 +320,7 @@ def find(question, claims, passages):
     where, known, prepared = bool(WHERE.search(question)), topic(question), {}
     for claim, item, quote in claims:
         for line, _ in grounding.lines(quote):
-            stated, used = moments(line), moments(claim)
+            stated, used = moments(line), moments(clean(claim))
             dated = any(stated[kind] & used[kind] for kind in stated)
             places = spots(line, known) & grounding.terms(claim) if where else set()
             before = item["text"][:max(item["text"].find(line), 0)][-200:]
@@ -268,9 +335,11 @@ def find(question, claims, passages):
                     continue
                 if index not in prepared:
                     prepared[index] = list(statements(rival))
-                for other, before in prepared[index]:
-                    # Several lines of one document can be a list, such as weekly office hours.
-                    if rival["document"] == item["document"] and any(other in q for _, i, q in claims if i["document"] == item["document"]):
+                for other, written, lead in prepared[index]:
+                    # Several lines of one document can be a list, such as weekly office hours. A lab has one due date.
+                    if rival["document"] == item["document"] and (
+                            not DUE & (known | topic(line)) or labels(other, rival) != labels(line, item)) and any(
+                            written in q for _, i, q in claims if i["document"] == item["document"]):
                         continue
                     theirs = moments(other)
                     if not (dated and clash(stated, theirs, item, rival) or
@@ -281,6 +350,6 @@ def find(question, claims, passages):
                     if grounding.negated(other) or grounding.WARNING.search(other) or (
                             ORIGINAL.search(other) and not ORIGINAL.search(question)):
                         continue
-                    if same_thing(question, claim, about, line, item, other, before, rival) and not settled(
+                    if same_thing(question, claim, about, line, item, other, lead, rival) and not settled(
                             question, about, line, item, other, rival):
-                        yield rival, other
+                        yield rival, written

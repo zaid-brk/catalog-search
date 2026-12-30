@@ -139,3 +139,7 @@ On the 100,000-vector, 64-dimension synthetic index above, using the same benchm
 These are C++ `new` allocation requests during search, averaged over 200 repetitions of one fixed query in a Release build on macOS with Apple Clang. They exclude index loading and allocator overhead; they aren't peak memory usage or a general latency result. The executable also measures single-brand and single-color filters.
 
 More on the [implementation](docs/ARCHITECTURE.md) and [benchmark measurements](docs/BENCHMARKS.md).
+
+## License
+
+The code is under the [MIT License](LICENSE). The Amazon ESCI data stays under Apache 2.0, and the parts bundled in the Mac app keep [their own licenses](personal-search/app/licenses/README.txt).

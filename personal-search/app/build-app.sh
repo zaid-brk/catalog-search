@@ -85,6 +85,7 @@ for file in __init__ embeddings ranking worker; do cp "$repository/python/catalo
 cp "$downloads/config.json" "$downloads/tokenizer.json" "$downloads/model.safetensors" "$resources/model/"
 cp "$downloads/pooling.json" "$resources/model/1_Pooling/config.json"
 cp -R licenses/ "$resources/licenses/"
+cp "$repository/LICENSE" "$resources/licenses/LICENSE.txt"
 # The app runs Python with -B, so compile now. Paths inside stay relative to the app.
 find "$runtime" "$resources/personal-search" "$resources/python" -name __pycache__ -prune -exec rm -rf {} +
 "$runtime/bin/python3.13" -E -s -B -m compileall -q --invalidation-mode unchecked-hash -s "$resources" \

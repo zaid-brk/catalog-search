@@ -1,4 +1,6 @@
-Catalog Search includes these parts. Each keeps its own license.
+Catalog Search itself is under the MIT License. See LICENSE.txt.
+
+It includes these parts. Each keeps its own license.
 
 CPython 3.13.18                 PSF License. The python folder has its license, with the notices for the code it
                                 includes, and one file for each library built into it.

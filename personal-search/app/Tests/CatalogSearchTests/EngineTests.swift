@@ -299,6 +299,49 @@ struct EngineTests {
         model.quit()
     }
 
+    /// Clearing takes effect even when a file cannot be deleted, and the next launch finishes the job.
+    @Test func clearingFinishesAtTheNextLaunch() async throws {
+        let stuck = setup.index.appending(path: "snapshot")
+        try FileManager.default.createDirectory(at: stuck, withIntermediateDirectories: true)
+        try Data().write(to: setup.index.appending(path: "state.json"))
+        try Data("text".utf8).write(to: stuck.appending(path: "passages.json"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: stuck.path)
+        let model = Model(setup: setup)
+        await model.clearIndex()
+        #expect(!exists("index"))
+        #expect(model.needsFolders)
+        #expect(model.problem?.hasPrefix("Some stored text could not be deleted.") == true)
+        #expect(model.work == nil)
+
+        // The stuck one does not keep others from going.
+        for name in ["0", "m", "z"] { try mark(".index-" + name) }
+        #expect(throws: (any Error).self) { try setup.sweep() }
+        #expect(try leftovers().count == 1)
+        let left = try #require(try leftovers().first)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700],
+                                              ofItemAtPath: folder.appending(path: left).appending(path: "snapshot").path)
+        _ = Model(setup: setup)
+        #expect(try leftovers().isEmpty)
+    }
+
+    /// When the index cannot be moved, it stays usable and the message says so.
+    @Test func aFailedClearKeepsTheIndex() async throws {
+        try FileManager.default.createDirectory(at: setup.index, withIntermediateDirectories: true)
+        try Data().write(to: setup.index.appending(path: "state.json"))
+        let model = Model(setup: setup)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        await model.clearIndex()
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        #expect(model.problem?.hasPrefix("The index could not be cleared.") == true)
+        #expect(model.ready)
+        #expect(!model.needsFolders)
+        model.quit()
+    }
+
+    private func leftovers() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix(".index-") }
+    }
+
     /// Without Apple's model, Ask says why and still shows the closest passages.
     @Test(.timeLimit(.minutes(1))) func askSaysWhyItCannotAnswer() async throws {
         try FileManager.default.createDirectory(at: setup.index, withIntermediateDirectories: true)

@@ -75,6 +75,13 @@ When the same file is saved in more than one place, **Review copies** lists ever
 
 The text it reads is stored in `~/Library/Application Support/Catalog Search`. **Clear index** in the same window deletes it and your list of folders. Your files stay where they are. macOS may ask once for access to the folders you chose.
 
+To remove everything, quit the app from its menu bar icon, move it to the Trash, then delete its data and settings. Your own files are not touched.
+
+```sh
+rm -r ~/Library/Application\ Support/Catalog\ Search
+defaults delete com.zaidbrk.CatalogSearch
+```
+
 ## Use the terminal
 
 Build an index from folders you choose. Keep the index outside those folders.

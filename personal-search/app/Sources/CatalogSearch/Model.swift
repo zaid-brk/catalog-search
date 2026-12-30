@@ -65,6 +65,7 @@ final class Model {
         self.setup = setup
         engine = Engine(setup: setup)
         ready = setup.ready
+        try? setup.sweep()
     }
 
     var query: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -373,14 +374,12 @@ final class Model {
         do {
             if arguments[0] == "clear" {
                 engine.stop()
-                try FileManager.default.removeItem(at: setup.index)
-                // A first index that was cut off can leave its unfinished copy here.
-                let folder = setup.index.deletingLastPathComponent()
-                for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) where name.hasPrefix(".index-") {
-                    try FileManager.default.removeItem(at: folder.appending(path: name))
+                defer {
+                    ready = setup.ready
+                    if !ready { (status, copies, skipped, ignored, checked) = (nil, nil, [], nil, nil) }
                 }
-                (status, copies, skipped, ignored, checked) = (nil, nil, [], nil, nil)
-                (ready, work) = (false, nil)
+                try setup.clear()
+                (work, keepProblem) = (nil, false)
                 return
             }
             let lines = try await setup.run(arguments, progress: { if label != nil { progress = $0 } }) { running = $0 }
@@ -393,8 +392,13 @@ final class Model {
             if label != nil || !(interrupted || keepProblem) { problem = failure.message }
         } catch {
             if label != nil || !keepProblem {
-                problem = arguments[0] == "clear" ? "The index could not be cleared. \(error.localizedDescription)"
-                    : "The search tool did not start. Try again."
+                problem = if arguments[0] != "clear" {
+                    "The search tool did not start. Try again."
+                } else if setup.ready {
+                    "The index could not be cleared. \(error.localizedDescription)"
+                } else {
+                    "Some stored text could not be deleted. Open Catalog Search again to retry. \(error.localizedDescription)"
+                }
             }
         }
         running = nil

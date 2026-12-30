@@ -1,8 +1,30 @@
 # Personal search measurements
 
+## Conflicting answers, December 30, 2026
+
+Ask now gives no answer when another passage answers the same question with a different date, time or place, unless the question picks a term, course or version. Same machine, offline, with the on-device model. "Before" is `a00ed98`, described in the next section.
+
+| Benchmark cases | Complete | Partial | Wrong or unsupported choice | Declined |
+| --- | ---: | ---: | ---: | ---: |
+| Answerable, 1 through 12, before | 11 | 0 | 0 | 1 |
+| Answerable, 1 through 12, after | 11 | 0 | 0 | 1 |
+| Ambiguous or conflicting, 13 through 17, before | 0 | 1 | 3 | 1 |
+| Ambiguous or conflicting, 13 through 17, after | 0 | 0 | 0 | 5 |
+| Fact missing, 18 through 20, before and after | 0 | 0 | 0 | 3 |
+
+Cases 13, 14, 15 and 17 show the competing passages. Case 16 declines without naming the conflict, because the model's reply fails an earlier check. Case 8 still wrongly declines.
+
+Two more synthetic sets, 24 and 20 questions, were each written before the new code first ran on them. The previous version gave a wrong or one-sided answer to 13 of the 44. The first runs of the new code gave 3: a room, an extension and a section number. Those led to fixes, so the later result of none is not held out. One answer says "Friday" when another file gives the full date, which is true but partial. Three answerable questions decline, the same as before. One more, about office hours, also declines and was not graded.
+
+On 94 private questions about real course files, the counts of complete, partial and declined answers did not change. None of those questions triggered a disagreement, so they only show that ordinary answers survive.
+
+File results are unchanged at 35 of 40 first and 40 of 40 in the top three. With 5,020 files they are 35 and 39.
+
+The comparison is made of word rules. It can miss a conflict phrased very differently, and it can hold back an answer when two passages only look like they are about the same thing.
+
 ## Two semesters, December 30, 2026
 
-**Pilot decision.** Package Search for testing. Keep Ask off for students until it stops choosing a single deadline when the evidence disagrees. Search cleared the proposed 90% top-three target. This is a small synthetic test, so confirm the result with students using their own questions.
+**Pilot decision at the time.** Package Search for testing. Keep Ask off for students until it stops choosing a single deadline when the evidence disagrees. Search cleared the proposed 90% top-three target. This is a small synthetic test, so confirm the result with students using their own questions.
 
 The engine was at `e7c6b42` on an M2 Pro with 16 GB running macOS 26.6.2. The 40 searches and 20 Ask cases in [semester.py](semester.py) were set before scoring. No ranking or answer logic changed. The same authoring process produced both the files and questions. Several questions target the same file. The terms are simulated and "last fall" refers to Fall 2026. The tests set file modification dates but leave the system clock alone.
 

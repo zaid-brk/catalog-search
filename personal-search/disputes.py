@@ -1,0 +1,286 @@
+"""Find statements that answer the same question with another date, time or place.
+
+A checked quote proves that one document says something. It does not prove that
+the others agree, and the model often reports just one side.
+"""
+from datetime import date, datetime
+from pathlib import Path
+import re
+
+import grounding
+import lexical
+from grounding import topic
+
+SEASONS = "fall autumn spring summer winter".split()
+TERM = re.compile(r"(?<![a-z])(fall|autumn|spring|summer|winter)(?![a-z])(?:[\s_,-]*((?:20|')?[2-4]\d)(?![\d:]))?"
+                  r"|(?<!\d)(20[2-4]\d)[\s_-]*(fall|autumn|spring|summer|winter)(?![a-z])"
+                  r"|(?<![a-z])(fa|sp|su)[\s_-]?(2\d)(?![\da-z])", re.I)
+SHORT = dict(fa="fall", sp="spring", su="summer", autumn="fall")
+YEAR = re.compile(r"(?<![\d/])20[2-4]\d(?!\d)")
+ORIGINAL = re.compile(r"(?<![a-z])(?:original(?:ly)?|old|initial(?:ly)?|previous(?:ly)?|superseded|outdated|obsolete|formerly)(?![a-z])", re.I)
+REVISED = re.compile(r"(?<![a-z])(?:revis(?:ed?|ions?)|updated?|correct(?:ed|ions?)|amend(?:ed|ments?)|extended|extensions?|postponed|"
+                     r"delayed|pushed|reschedul(?:ed?|ing)|moved?|moves|changed|now|new|latest|instead)(?![a-z])", re.I)
+REPLACES = re.compile(r"\b(?:this|these|it)\s+(?:\w+\s+){0,2}(?:replaces?|supersedes?)\b", re.I)
+NAMED = re.compile(r"\b(?:according to|based on|per)\s+(?:the\s+|my\s+|our\s+)?(.+)|"
+                   r"\b(?:in|on|from)\s+(?:the|my|our)\s+((?:[\w-]+\s+){0,3}?(?:schedule|syllabus|announcement|notice|calendar|"
+                   r"rubric|handout|email|notes|slides|file|document|pdf))\b", re.I)
+COURSE = re.compile(r"\b[A-Z]{2,5}[\s-]?\d{3}\b")
+WHERE = re.compile(r"\bwhere\b|\b(?:what|which)\s+(?:room|building|hall|place|location)\b", re.I)
+DAY_ONLY = re.compile(r"\b(?:what|which)\s+(?:day|date|month|weekday)\b", re.I)
+
+
+def words(text):
+    return frozenset(lexical.stem(word) for word in text.split())
+
+
+# Interchangeable words for the thing itself. "The database final exam" is "the database final".
+SAME = words("report assignment submission writeup deliverable exam")
+ITEMS = SAME | words("lab homework hw project quiz midterm test essay paper proposal presentation problem")
+DUE = words("due deadline submit submission turn hand upload close closes")
+VERSIONS = grounding.NEWS | words("original originally old initial initially previous previously latest amended moves")
+GENERIC = DUE | VERSIONS | words(
+    "start starts begin begins held hold scheduled takes take place meet meets please reminder must need no later than "
+    "time day week noon midnight tonight room building hall location located according sharp still") | words(" ".join(SEASONS))
+
+
+def seasons(text):
+    """Academic terms as (season, year). Either part may be missing."""
+    found = set()
+    for match in TERM.finditer(text):
+        season = (match[1] or match[4] or match[5]).lower()
+        year = match[2] or match[3] or match[6]
+        found.add((SHORT.get(season, season), int(year[-2:]) + 2000 if year else None))
+    return found
+
+
+def asked_terms(question):
+    return seasons(question) or {(None, int(year)) for year in YEAR.findall(question)}
+
+
+def compatible(one, two):
+    return any(all(a is None or b is None or a == b for a, b in zip(x, y)) for x in one for y in two)
+
+
+def term(item):
+    """The term a passage belongs to. The path is the best evidence, then its headings, then its text."""
+    return seasons(item["name"]) or seasons(item["context"]) or {
+        found for found in seasons(item["text"]) if found[1]}
+
+
+def out_of_term(question, item):
+    """True when the question names a term and this passage belongs to another."""
+    wanted, own = asked_terms(question), term(item)
+    # "Silent Spring" and "the Arab Spring" are not semesters.
+    titles = re.findall(rf"\b([a-z]+ (?:{'|'.join(SEASONS)}))\b(?!\s*'?\d)", question.lower())
+    titled = any(title in " ".join(item["text"].lower().split()) for title in titles if title.split()[0] not in lexical.STOP | {
+        "last", "next", "previous", "past", "original", "revised", "new"})
+    return bool(wanted and own) and not titled and not compatible(wanted, own)
+
+
+def version(line, item):
+    """Whether a statement is the original, a revision or unmarked."""
+    for text in (line, Path(item["name"]).stem + " " + item["context"]):
+        if ORIGINAL.search(text):
+            return "original"
+        if REVISED.search(text):
+            return "revised"
+    return "revised" if REPLACES.search(item["text"]) else ""
+
+
+def moments(text):
+    """Dates, weekdays and minutes after midnight. Noon counts as a time."""
+    text = re.sub(r"\b(?:12(?::00)?\s*)?noon\b", "12:00 PM", text, flags=re.I)
+    text = re.sub(r"\b(?:12(?::00)?\s*)?midnight\b", "11:59 PM", text, flags=re.I)
+    found = dict(date=set(), day=set(), time=set())
+    for value in grounding.when(text):
+        clock = re.fullmatch(r"(\d+)(?::(\d+))?([ap]m)?", value)
+        if value in grounding.DAYS:
+            found["day"].add(value)
+        elif re.fullmatch(r"\d+/\d+", value):
+            found["date"].add(value)
+        elif clock:
+            hour = int(clock[1]) % 12 + 12 * (clock[3] == "pm") if clock[3] else int(clock[1])
+            found["time"].add(60 * hour + int(clock[2] or 0))
+    return found
+
+
+def weekdays(dates, item):
+    years = {year for _, year in term(item) if year} or {datetime.fromtimestamp(item["modified"] / 1e9).year}
+    found = set()
+    for value in dates:
+        month, day = map(int, value.split("/"))
+        for year in years:
+            try:
+                found.add(grounding.DAYS[date(year, month, day).weekday()])
+            except ValueError:
+                pass
+    return found
+
+
+def apart(one, two):
+    return bool(one and two) and not (one <= two or two <= one)
+
+
+def clash(ours, theirs, item, rival):
+    """True when both statements cannot hold. A missing time or weekday is not a clash."""
+    if any(apart(ours[kind], theirs[kind]) for kind in ours):
+        return True
+    # "Friday" and "October 16" agree when that date is a Friday.
+    for one, two, source in ((ours, theirs, rival), (theirs, ours, item)):
+        if one["day"] and two["date"] and not one["date"] and not one["day"] & weekdays(two["date"], source):
+            return True
+    return False
+
+
+def spots(text, known):
+    """Capitalized places and room numbers."""
+    text = grounding.undated(text)
+    return (grounding.names(text) | set(re.findall(r"\b\d{2,4}\b", text))) - known - words("room hall building")
+
+
+def statements(item):
+    """Each dated or placed line with the two lines before it."""
+    rows = [line for line, _ in grounding.lines(item["text"])]
+    for i, line in enumerate(rows):
+        if len(line) < 400 and not grounding.DIRECTIVE.search(line):
+            yield line, " ".join(rows[max(0, i - 2):i])
+
+
+def head(line):
+    """A line up to its last date or time. What follows is usually a detail."""
+    ends = [m.end() for m in [*grounding.dates(line), *grounding.CLOCK.finditer(line), *grounding.SLASHED.finditer(line),
+                              *re.finditer(rf"\b(?:noon|midnight|{'|'.join(grounding.DAYS)})\b", line, re.I)]]
+    text = line[:max(ends)] if ends else line
+    # Where it is does not change what it is.
+    text = re.sub(r"\b(?:in|at|from)\s+[A-Z]\w*(?:\s+[A-Z\d]\w*)*", " ", text)
+    # "Reminder from Professor Lee: the kernel lab" is about the lab.
+    return re.sub(r"^[^:,|]*[:,]\s+(?=(?:the|your|our)\b)", "", text, flags=re.I)
+
+
+def subject(question, line, item, before):
+    """The words of the question that say which thing it is about."""
+    asked = topic(question) - GENERIC
+    found = asked & topic(line)
+    if not found - ITEMS:
+        # "The lab is due May 4" may sit under a "Kernel lab" heading.
+        found |= asked & topic(item["context"] + " " + before) - grounding.terms(item["name"])
+    return found - SAME or found
+
+
+def labels(line, item):
+    return grounding.labels(line) or grounding.labels(item["context"]) or grounding.labels(Path(item["name"]).stem)
+
+
+def modifiers(line, about):
+    """Words before the subject that narrow it, such as kernel in "the kernel lab"."""
+    text = grounding.undated(head(line))
+    starts = [m.start() for m in lexical.WORD.finditer(text) if lexical.stem(m[0].lower()) in about]
+    return topic(text[:max(starts)]) - about - GENERIC - SAME if starts else set()
+
+
+def same_thing(question, claim, about, line, item, other, before, rival):
+    """True when another line answers the question about the same thing."""
+    theirs, wanted = topic(other), topic(question) | topic(line)
+    if not about <= theirs | topic(rival["context"] + " " + before) | topic(Path(rival["name"]).stem):
+        return False
+    # Lab 3 and lab 4 are different things, unless the answer hides which one it took.
+    asked, ours, rivals = grounding.labels(question), labels(line, item), labels(other, rival)
+    known = grounding.terms(question) | grounding.terms(claim)
+    hidden = bool(modifiers(line, about) - known or ours - asked - grounding.labels(claim))
+    if not asked <= rivals:
+        return False
+    if not hidden and any(name == kind and number != value for name, number in ours for kind, value in rivals):
+        return False
+    if ITEMS & wanted and ITEMS & theirs and not ITEMS & wanted & theirs:
+        return False
+    # The day a lab was handed out or discussed does not contradict its due date.
+    if DUE & wanted and not (DUE | grounding.NEWS) & (theirs | topic(rival["context"])) or DUE & theirs and not DUE & wanted:
+        return False
+    extra = topic(head(other)) - wanted - GENERIC - SAME - grounding.terms(
+        " ".join([*Path(rival["name"]).parent.parts, *COURSE.findall(other)]))
+    return not extra - (modifiers(other, about) if hidden else set())
+
+
+def specific(item, question, about):
+    """Words that place a document, such as its course. Item names like "lab" do not."""
+    title = "" if item["text"].startswith(item["title"][:40]) else item["title"]
+    return grounding.terms(" ".join([item["name"], item["context"], title])) - ITEMS - GENERIC - about
+
+
+def settled(question, about, line, item, rival_line, rival):
+    """True when the question itself says to use our statement and not the rival."""
+    wanted, ours, theirs = asked_terms(question), term(item), term(rival)
+    elsewhere = bool(ours and theirs) and not compatible(ours, theirs)
+    if wanted and theirs and not compatible(wanted, theirs):
+        return not ours or compatible(wanted, ours)
+    if len(wanted) > 1 and elsewhere:
+        return True
+    old, new = bool(ORIGINAL.search(question)), bool(REVISED.search(question))
+    mine, other = version(line, item), version(rival_line, rival)
+    if old and new and mine != other:
+        return True
+    if old != new:
+        aim = "original" if old else "revised"
+        if mine == aim and other != aim:
+            return True
+        if other == aim and mine != aim:
+            return False
+        if old and other == "revised" and not mine and not elsewhere:
+            return True
+    # One document that corrects itself has already settled it.
+    if item["document"] == rival["document"] and mine == "revised" and other != "revised" and not old:
+        return True
+    place, rest = specific(item, question, about), grounding.terms(" ".join(
+        [rival["name"], rival["context"], rival["title"], rival["text"]]))
+    source = NAMED.search(question)
+    if source:
+        cited = grounding.terms(source[1] or source[2]) - about
+        own = grounding.terms(" ".join([Path(item["name"]).stem, item["context"]]))
+        others = grounding.terms(" ".join([Path(rival["name"]).stem, rival["context"]]))
+        if grounding.absent(cited, others) - grounding.absent(cited, own):
+            return True
+    chosen = grounding.terms(grounding.undated(question)) - about - GENERIC - ITEMS
+    chosen -= {word for word in chosen if any(word == str(year) for _, year in wanted)}
+    return bool(grounding.absent(chosen, rest) - grounding.absent(chosen, place))
+
+
+def find(question, claims, passages):
+    """Yield (passage, line) for each unsettled rival of the checked claims.
+
+    Claims are (text, passage, quote). Pass everything the user allowed, not just
+    what the model saw, since a rival may rank too low to reach it.
+    """
+    where, known, prepared = bool(WHERE.search(question)), topic(question), {}
+    for claim, item, quote in claims:
+        for line, _ in grounding.lines(quote):
+            stated, used = moments(line), moments(claim)
+            dated = any(stated[kind] & used[kind] for kind in stated)
+            places = spots(line, known) & grounding.terms(claim) if where else set()
+            before = item["text"][:max(item["text"].find(line), 0)][-200:]
+            about = subject(question, line, item, before) if dated or places else None
+            if not about:
+                continue
+            if DAY_ONLY.search(question):
+                stated["time"] = set()
+            for index, rival in enumerate(passages):
+                around = (rival["text"] + " " + rival["context"] + " " + rival["name"]).lower()
+                if not all(word[:4] in around for word in about):
+                    continue
+                if index not in prepared:
+                    prepared[index] = list(statements(rival))
+                for other, before in prepared[index]:
+                    # Several lines of one document can be a list, such as weekly office hours.
+                    if rival["document"] == item["document"] and any(other in q for _, i, q in claims if i["document"] == item["document"]):
+                        continue
+                    theirs = moments(other)
+                    if not (dated and clash(stated, theirs, item, rival) or
+                            # One document can list a room for each date.
+                            apart(places, spots(other, known)) and not (
+                                rival["document"] == item["document"] and apart(stated["date"], theirs["date"]))):
+                        continue
+                    if grounding.negated(other) or grounding.WARNING.search(other) or (
+                            ORIGINAL.search(other) and not ORIGINAL.search(question)):
+                        continue
+                    if same_thing(question, claim, about, line, item, other, before, rival) and not settled(
+                            question, about, line, item, other, rival):
+                        yield rival, other

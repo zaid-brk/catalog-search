@@ -69,7 +69,20 @@ def answer(session, text):
         return dict(kind="answer", lines=[dict(text=search.printable(line), source=number)
                                           for line, number in result["claims"]],
                     sources=[place(session, *pair) for pair in zip(result["citations"], said)],
-                    conflicts=[place(session, item) for item in result["conflicts"]])
+                    conflicts=[])
+    if result.get("conflicts"):
+        found = {}
+        for item in result["conflicts"]:
+            shown = place(session, item)
+            if shown["target"] in found:
+                # Two lines of one passage share a card, since the app identifies cards by passage.
+                found[shown["target"]]["text"] += [[" ... ", False], *shown["text"]]
+                continue
+            # The folder or heading often says which term or version a date belongs to.
+            if item["note"]:
+                shown["text"].insert(0, [search.printable(item["note"]) + ": ", False])
+            found[shown["target"]] = shown
+        return dict(kind="passages", status=result["status"], passages=list(found.values()))
     query, hits = session.search(text, limit=4, per_document=2)
     return dict(kind="passages", status=result["status"],
                 passages=[place(session, row, query.terms) for row in hits])

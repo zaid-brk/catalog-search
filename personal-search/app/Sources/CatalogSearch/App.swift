@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidFinishLaunching(_: Notification) {
         model.close = { [weak self] in self?.panel.orderOut(nil) }
+        model.showSearch = { [weak self] in self?.show() }
         model.showSettings = { [weak self] in self?.openSettings() }
         panel.closed = { [weak self] in self?.model.closed() }
         model.showWindow = { [weak self] in self?.present($0) }
@@ -178,7 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case (kVK_DownArrow, []): model.move(1)
         case (kVK_UpArrow, []): model.move(-1)
         case (kVK_Escape, _): model.back()
-        case (kVK_Return, []), (kVK_ANSI_KeypadEnter, []): model.ready ? model.open() : model.choose()
+        case (kVK_Return, []), (kVK_ANSI_KeypadEnter, []): model.needsFolders ? model.choose() : model.open()
         case (kVK_Return, .command): model.ask()
         case (kVK_Return, .option): model.reveal()
         case (kVK_ANSI_Comma, .command): openSettings()

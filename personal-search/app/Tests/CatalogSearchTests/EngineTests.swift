@@ -15,6 +15,13 @@ if sys.argv[1] == "update":
         time.sleep(20)
     print("Skipped /a.pdf: Damaged file", file=sys.stderr)
     sys.exit(0)
+if sys.argv[1] == "index":
+    print("Progress read 1 2", flush=True)
+    while not os.path.exists(here + "/go"): time.sleep(0.02)
+    os.makedirs(sys.argv[3])
+    open(sys.argv[3] + "/state.json", "w").close()
+    print("Ignored 1 file of an unsupported type.", file=sys.stderr)
+    sys.exit(0)
 if sys.argv[1] != "serve":
     sys.exit("Personal search: This overlaps a source that is already selected.")
 def stop(*_): raise KeyboardInterrupt
@@ -33,6 +40,8 @@ for line in sys.stdin:
         if text == "brief": time.sleep(0.5)
         reply = dict(kind="documents", corrected={}, close=True, documents=[dict(
             place, name=text, type="pdf", why="text has lab", modified=1.5, more=[place], copies=[])])
+        if request["do"] == "status":
+            reply = dict(kind="status", sources=[dict(path="/d", name="d", missing=False, denied=False, documents=1)])
         if request["do"] == "copies":
             names = open(here + "/copies").read().split()
             reply = dict(kind="copies", groups=[dict(id="1", name="a", size=1, files=[
@@ -41,6 +50,7 @@ for line in sys.stdin:
             reply = dict(kind="error", message="A file changed.") if "changed" in text else dict(kind="removable", paths=json.loads(text))
         if request["do"] == "ask":
             reply = dict(kind="answer", lines=[dict(text="Yes", source=0)], sources=[place], conflicts=[])
+        if text == "no model": reply = dict(kind="passages", status="On-device Apple model unavailable. Check.", passages=[place])
     except KeyboardInterrupt:
         reply = dict(kind="cancelled")
     print(json.dumps(dict(reply, id=request["id"])), flush=True)
@@ -248,6 +258,49 @@ struct EngineTests {
         #expect(model.chosen.isEmpty)
         model.choose(next.files[0], in: next, true)
         #expect(model.moved == nil)
+        model.quit()
+    }
+
+    /// The first folder shows its progress. Clearing the index removes it from disk and from the screen, and it can start over.
+    @Test(.timeLimit(.minutes(1))) func indexesClearsAndStartsOver() async throws {
+        let model = Model(setup: setup)
+        #expect(model.needsFolders)
+        let add = Task { await model.add([URL(fileURLWithPath: "/d")]) }
+        try await until { model.progress?.text == "Reading file 1 of 2" }
+        #expect(model.progress?.part == 0.5)
+        try mark("go")
+        await add.value
+        #expect(!model.needsFolders)
+        #expect(model.progress == nil)
+        #expect(model.ignored == "Ignored 1 file of an unsupported type.")
+        model.text = "lecture"
+        try await until { !model.found.isEmpty }
+
+        await model.clearIndex()
+        #expect(!exists("index"))
+        #expect(model.needsFolders)
+        #expect(model.found.isEmpty)
+        #expect(model.status == nil)
+        #expect(model.problem == nil)
+        #expect(Model(setup: setup).needsFolders)
+
+        await model.add([URL(fileURLWithPath: "/d")])
+        #expect(!model.needsFolders)
+        model.quit()
+    }
+
+    /// Without Apple's model, Ask says why and still shows the closest passages.
+    @Test(.timeLimit(.minutes(1))) func askSaysWhyItCannotAnswer() async throws {
+        try FileManager.default.createDirectory(at: setup.index, withIntermediateDirectories: true)
+        try Data().write(to: setup.index.appending(path: "state.json"))
+        let model = Model(setup: setup)
+        model.askProblem = { "Turn it on." }
+        model.text = "no model"
+        model.ask()
+        try await until { if case .passages = model.page { true } else { false } }
+        guard case .passages(let result) = model.page else { return }
+        #expect(result.status == "Turn it on.")
+        #expect(result.passages.count == 1)
         model.quit()
     }
 

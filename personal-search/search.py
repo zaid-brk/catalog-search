@@ -98,7 +98,9 @@ def collect(paths, get_encoder, old=None):
             previous.setdefault(row["document"], {})[key] = row
         for key, doc in old["documents"].items():
             renamed[doc["identity"], doc["digest"], doc["kind"]] = key
-    for path in sources.selected(paths):
+    chosen = list(sources.selected(paths))
+    for number, path in enumerate(chosen, 1):
+        sources.progress("read", number, len(chosen))
         try:
             doc_id = hashlib.sha256(os.fsencode(path)).hexdigest()[:24]
             known = old and old["documents"].get(doc_id)
@@ -122,7 +124,12 @@ def collect(paths, get_encoder, old=None):
         except (OSError, ValueError) as error:
             sources.skip(path, error)
     if not records and not old:
-        raise ValueError("No text extracted from selected sources.")
+        names = ", ".join(Path(path).name for path in paths)
+        if any(sources.denied(Path(path)) for path in paths):
+            raise ValueError(f"No permission to read {names}. Allow it in System Settings, Privacy & Security, Files and Folders.")
+        if not chosen:
+            raise ValueError(f"Nothing to search in {names}. Supported files are {sources.READS}.")
+        raise ValueError(f"No text could be read from {names}.")
     return dict(documents=documents, model_id=old["model_id"] if old else get_encoder().model_id,
                 passages=records)
 

@@ -20,6 +20,15 @@ final class Hotkey {
             }
         }
 
+        var symbols: [String] {
+            switch self {
+            case .shiftSpace: ["⇧", "⌘", "Space"]
+            case .controlSpace: ["⌃", "⌥", "Space"]
+            case .letter: ["⌥", "⌘", "J"]
+            case .off: ["Menu bar"]
+            }
+        }
+
         static var saved: Choice { UserDefaults.standard.string(forKey: "shortcut").flatMap(Choice.init) ?? .shiftSpace }
     }
 

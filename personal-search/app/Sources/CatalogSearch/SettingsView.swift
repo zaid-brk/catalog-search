@@ -5,6 +5,7 @@ struct SettingsView: View {
     @AppStorage("shortcut") private var shortcut = Hotkey.Choice.shiftSpace
     let changed: () -> Bool
     @State private var taken = false
+    @State private var clearing = false
 
     var body: some View {
         Form {
@@ -13,7 +14,7 @@ struct SettingsView: View {
                     HStack {
                         Text(source.name).lineLimit(1).truncationMode(.middle).help(source.path)
                         Spacer()
-                        Text(source.missing ? "Not found" : counted(source.documents)).foregroundStyle(.secondary)
+                        Text(state(source)).foregroundStyle(.secondary)
                         Button("Remove", role: .destructive) { Task { await model.remove(source) } }
                             .accessibilityLabel("Remove \(source.name)")
                     }
@@ -21,7 +22,7 @@ struct SettingsView: View {
                 HStack {
                     if let work = model.work ?? (model.checking ? "Checking for changes" : nil) {
                         ProgressView().controlSize(.small)
-                        Text(work).foregroundStyle(.secondary)
+                        Text(model.work == nil ? work : model.progress?.text ?? work).monospacedDigit().foregroundStyle(.secondary)
                     } else if let problem = model.problem {
                         Text(problem).foregroundStyle(.red)
                     } else if let checked = model.checked {
@@ -29,6 +30,7 @@ struct SettingsView: View {
                     }
                     Spacer()
                     if model.ready { Button("Check now") { Task { await model.check() } } }
+                    if model.denied { Button("Open Privacy settings", action: openPrivacy) }
                     Button("Add folder", action: model.choose)
                 }
             }
@@ -43,8 +45,12 @@ struct SettingsView: View {
                     }
                 }
             }
-            if !model.skipped.isEmpty {
-                Section("Skipped files") {
+            if !model.skipped.isEmpty || model.ignored != nil {
+                Section(model.skipped.isEmpty ? "Skipped files" : "Skipped files (\(model.skipped.count))") {
+                    if let ignored = model.ignored {
+                        Text(ignored + " Supported: PDF, Word, PowerPoint, text, Markdown and web pages.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                     ForEach(model.skipped.prefix(100), id: \.self) { line in
                         Text(line).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                     }
@@ -56,12 +62,40 @@ struct SettingsView: View {
                     ForEach(Hotkey.Choice.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .onChange(of: shortcut) { taken = !changed() }
-                if taken { Text("This shortcut is not available. Choose a different one.").foregroundStyle(.red) }
+                if taken {
+                    Text("This shortcut is not available. Choose a different one.").foregroundStyle(.red)
+                } else if shortcut != .off {
+                    Text("If another app answers to it, choose a different one.").font(.callout).foregroundStyle(.secondary)
+                }
+                if let problem = Ask.problem { LabeledContent("Ask", value: problem) }
+            }
+            if model.ready {
+                Section {
+                    LabeledContent("Stored text", value: model.setup.place)
+                    HStack {
+                        Text("Removing a folder or clearing the index never touches your files.").font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Clear index", role: .destructive) { clearing = true }.disabled(model.work != nil)
+                    }
+                }
             }
         }
         .formStyle(.grouped)
         .fontWeight(.medium)
         .frame(minWidth: 520, minHeight: 360)
+        .onAppear { taken = !changed() }
+        .alert("Clear the index?", isPresented: $clearing) {
+            Button("Clear index", role: .destructive) { Task { await model.clearIndex() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This deletes the stored text and your list of folders. Your files stay where they are.")
+        }
         .task(id: model.checked) { await model.findCopies() }
+    }
+
+    private func state(_ source: Source) -> String {
+        if source.missing { return "Not found" }
+        if source.denied == true { return "No permission" }
+        return source.documents == 0 ? "Nothing to search" : counted(source.documents)
     }
 }

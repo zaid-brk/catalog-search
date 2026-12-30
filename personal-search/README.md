@@ -59,7 +59,7 @@ personal-search/app/build-app.sh
 
 Move `personal-search/app/.build/Catalog Search.app` to Applications and open it. The same folder has a zip of the app. It is signed only for the Mac that built it, so another Mac will refuse to open it until it is signed with a Developer ID and notarized. Licenses for everything inside are in `Contents/Resources/licenses`.
 
-Choose the folders to search. Then press Shift + Command + Space in any app and type what you remember.
+On first launch, choose the folders to search. The app shows its progress, then the keys below until you open your first document. After that, press Shift + Command + Space in any app and type what you remember.
 
 | Press | To |
 | --- | --- |
@@ -73,7 +73,7 @@ The app checks for changed files every five minutes and when you open it. Add or
 
 When the same file is saved in more than one place, **Review copies** lists every exact copy. Select the ones you do not need and confirm to move them to the Trash. The app reads them again first, always keeps one copy, and never changes your files any other way.
 
-The index is in `~/Library/Application Support/Catalog Search`. macOS may ask once for access to the folders you chose.
+The text it reads is stored in `~/Library/Application Support/Catalog Search`. **Clear index** in the same window deletes it and your list of folders. Your files stay where they are. macOS may ask once for access to the folders you chose.
 
 ## Use the terminal
 

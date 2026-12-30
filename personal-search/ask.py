@@ -8,16 +8,20 @@ import select
 import subprocess
 import time
 
+import disputes
 import grounding
 import lexical
 import search
 
 HELPER = search.ROOT / "build/personal-generate"
 UNKNOWN = "I couldn't verify an answer in your documents."
+DISPUTED = "Your documents give different answers. Check these, or say which term or version you mean."
 STALE = "Sources changed while answering. Ask again."
 # The Apple model accepts 4,096 tokens for instructions, passages and output.
 BUDGET = 6000
 TIMEOUT = 45
+# Passages shown when documents disagree.
+MOST = 6
 LISTING = re.compile(r"^\s*(?:which|what)\s+(?:of my\s+)?(?:documents?|files?|notes|pdfs?|reports?)\b", re.I)
 COMPARE = re.compile(r"\b(?:compare|differ\w*|versus|vs|both|between)\b|(?-i:[A-Z]\w+,? and [A-Z])", re.I)
 AMOUNT = re.compile(r"\bhow (?:many|much|long|old|far|fast|big)\b", re.I)
@@ -151,8 +155,9 @@ def surrounded(session, chosen):
 
 
 def passage(session, row, text, group):
-    name = session.meta["documents"][row["document"]]["name"]
-    return dict(document=row["document"], text=text, context=row["context"], name=name, group=group)
+    doc = session.meta["documents"][row["document"]]
+    return dict(document=row["document"], text=text, context=row["context"], name=doc["name"], group=group,
+                title=doc["title"], modified=doc["modified"])
 
 
 def outline(session, question, **filters):
@@ -260,12 +265,14 @@ def answer(session, question, generate_answer=None, **filters):
         # The source of each line must be about what was asked. Only a comparison may
         # take its subjects from different sources.
         named = grounding.terms(text) & asked if COMPARE.search(question) else asked
-        usable = [item for item in offered if not missing(named, around[id(item)])]
+        usable = [item for item in offered if not missing(named, around[id(item)]) and (
+            not disputes.out_of_term(question, item, "") or not disputes.out_of_term(question, item, item["text"]))]
         hinted = [offered[choice - 1]] if choice and choice <= len(offered) else []
         proof = grounding.support(text, question, [item for item in usable if item in hinted]) or (
             grounding.support(text, question, usable))
         citation = proof and locate(*proof)
-        if not citation:
+        if not citation or disputes.out_of_term(
+                question, proof[0], disputes.holding(text, citation["quote"])) or disputes.mislabeled(question, text, citation["quote"]):
             continue
         # List items rarely repeat the question, so trust the passage that held the
         # first claim. Text from elsewhere must mention most of what was asked.
@@ -296,22 +303,61 @@ def answer(session, question, generate_answer=None, **filters):
     topic = wanted - (asked - quoted) - course - {"many", "much", "long"}
     if course and 2 * len(grounding.absent(topic, quoted)) >= max(1, len(topic)):
         claims = []
-    disputes = []
-    if claims:
-        # Compare sources about the same thing, including ones that give another value.
-        about = grounding.names(question) | places(question, session)
-        found = grounding.conflicts(question, [(item, c["quote"]) for item, c in zip(used, cited)],
-                                    [item for item in passages if not missing(about, around[id(item)])],
-                                    session.get_encoder().encode)
-        for proof in found:
-            citation = locate(*proof)
-            if citation and citation["quote"] not in [c["quote"] for c in cited + disputes]:
-                disputes.append(citation)
-    if not session.valid(version, keys):
+    rivals = contested(session, question, claims, cited, used, passages, around, **filters) if claims else []
+    if not session.valid(version, keys | {item["document"] for item in rivals}):
         return dict(empty, status=STALE)
+    if rivals:
+        return dict(empty, conflicts=rivals, status=DISPUTED)
     if not claims:
         return empty
-    return dict(claims=claims, citations=cited, conflicts=disputes, status="")
+    return dict(claims=claims, citations=cited, conflicts=[], status="")
+
+
+def contested(session, question, claims, cited, used, passages, around, **filters):
+    """Every side of a disagreement the question does not settle, starting with the quotes behind the answer."""
+    allowed, catalog = session.allowed(**filters), session.catalog
+    everything = [passage(session, row, row["text"], [(key, row)])
+                  for key, row, owner in zip(catalog.ids, catalog.rows, catalog.owner) if allowed[owner]]
+    checked = [(text, used[number], cited[number]["quote"]) for text, number in claims]
+    sides = []
+
+    def add(item, line):
+        start = item["text"].find(line)
+        citation = locate(item, start, start + len(line))
+        if citation and not any(citation["quote"] in old["quote"] and citation["document"] == old["document"]
+                                for old in [*cited, *(old for _, old in sides)]):
+            sides.append((item, citation))
+    disputed = False
+    for item, line in disputes.find(question, checked, everything):
+        if session.live(item["document"]):
+            disputed = True
+            add(item, line)
+        if len(sides) == MOST:
+            break
+    # Other values, such as points, are compared by similar wording among the closest passages.
+    about = grounding.names(question) | places(question, session)
+    facts = [(item, line) for text, item, quote in checked for line, _ in grounding.lines(quote)
+             if grounding.values(text) & grounding.values(line) and not grounding.when(line)]
+    for item, start, end in grounding.conflicts(question, facts, [
+            item for item in passages if not missing(about, around[id(item)])], session.get_encoder().encode):
+        line = item["text"][start:end]
+        if not any(disputes.settled(question, grounding.topic(ours), ours, source, line, item) for source, ours in facts):
+            disputed = True
+            add(item, line)
+    if not disputed:
+        return []
+    sides = [*zip(used, cited), *sides][:MOST]
+    shared = os.path.commonpath([Path(item["name"]).parent for item, _ in sides])
+    return [dict(citation, note=origin(item, shared)) for item, citation in sides]
+
+
+def origin(item, shared):
+    """Say which term, course and section a passage is from, such as "Fall-2026/BIO-140, Pond survey"."""
+    folder = os.path.relpath(Path(item["name"]).parent, shared or ".")
+    parts = [part for part in (folder, item["context"]) if part and part != "."]
+    if not disputes.seasons(" ".join([item["name"], *parts])):
+        parts += sorted(f"{season} {year}".capitalize() for season, year in disputes.term(item))
+    return ", ".join(parts)
 
 
 def show(session, question, generate_answer=None, commands=True, **filters):
@@ -324,6 +370,11 @@ def show(session, question, generate_answer=None, commands=True, **filters):
         result = answer(session, question, generate_answer, **filters)
     except (OSError, ValueError, RuntimeError) as error:
         result = dict(claims=[], status=str(error) if type(error) is ValueError else "Ask is unavailable.")
+    if result.get("conflicts"):
+        print(result["status"] + "\n")
+        hits = [dict(item, text="\n".join(filter(None, [item["note"], item["quote"]]))) for item in result["conflicts"]]
+        search.show_passages(session.directory, session, None, hits, commands)
+        return hits
     if not result["claims"]:
         print(result["status"] + " Closest passages:\n")
         query, hits = session.search(question, limit=3, per_document=1, **filters)
@@ -332,16 +383,12 @@ def show(session, question, generate_answer=None, commands=True, **filters):
     several = len(result["claims"]) > 1
     for text, number in result["claims"]:
         print(f"{'- ' if several else ''}{search.printable(text)} [{number + 1}]")
-    if result["conflicts"]:
-        print("\nYour documents disagree. Check these before relying on the answer:")
-    shown = result["citations"] + result["conflicts"]
-    for number, item in enumerate(shown, 1):
-        if number == 1 or number == len(result["citations"]) + 1:
-            print()
+    print()
+    for number, item in enumerate(result["citations"], 1):
         name = Path(session.meta["documents"][item["document"]]["path"]).name
         method = " (OCR)" if item["method"] == "ocr" else ""
         print(f'[{number}] {search.printable(name)}, {item["location"]}{method}')
         print(f'    "{" ".join(search.printable(item["quote"]).split())}"')
         if commands:
             print("    " + search.open_command(session.directory, item))
-    return shown
+    return result["citations"]

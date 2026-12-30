@@ -111,8 +111,8 @@ The model only drafts an answer. Code then checks each line against your documen
 - Every number, date and name must appear in one short quote or its headings, along with most of the other words. A name can also come from your question, and a number from both your question and the file name. "December 1" counts as one value.
 - If the question names a course, person or number, the source of each line must mention it. A comparison may take each side from a different source.
 - The quote cannot reverse the line, and cannot sit under a label such as "obsolete" or before a condition such as "only if approved".
-- Text matching common patterns of instructions to a model is not sent to it. Unusual wording can get through. The document can still show up as a disagreement.
-- If another document says nearly the same sentence with a different number or date, both are shown. Different names are not compared.
+- Text matching common patterns of instructions to a model is not sent to it. Unusual wording can get through. The document can still count as a disagreement.
+- If Ask finds another passage in your library that answers the same question with a different date, time or place, it gives no answer. You get the competing passages instead. It compares words with fixed rules, so it can still miss a conflict, most often when files name the same thing differently. Name the term, course or version ("revised", "original") to pick one. Other numbers, such as points, are compared only among the closest passages, and different people's names are not compared.
 - Sources are checked again after the model finishes. If one changed or was removed, there is no answer.
 
 These checks compare words, not meaning. An answer can pass and still be incomplete, mix up who did what, or come from a practice exam instead of a syllabus. Read the quote under it. Long comparisons, calculations and whole-document summaries are weak.
@@ -133,7 +133,7 @@ The model helper has no tools and no network access, and nothing is saved betwee
 ```sh
 swiftc personal-search/fixture.swift -o build/personal-fixture
 cd personal-search
-../.venv-semantic/bin/python -m unittest test_search test_serve test_updates test_ask
+../.venv-semantic/bin/python -m unittest test_search test_serve test_updates test_ask test_evaluate
 swift test --package-path app
 ../.venv-semantic/bin/python evaluate.py --ask --show
 ```

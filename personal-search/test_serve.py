@@ -114,17 +114,28 @@ class Serve(unittest.TestCase):
         self.assertEqual(self.request("find", "garden")["documents"][0]["name"], "garden.txt")
 
     def test_answers(self):
-        (self.folder / "old.txt").write_text("The zebra project deadline is June 9.")
-        self.run_tool("update", self.index)
-        drafts = iter(["The zebra project deadline is June 3. [1]", "NONE"])
+        drafts = iter(["The zebra project deadline is June 3. [1]", "NONE", *["The zebra project deadline is June 3. [1]"] * 2])
         with search.Session(self.index) as session, patch.object(serve.ask, "generate", lambda _: {"text": next(drafts)}):
             reply = serve.respond(session, dict(do="ask", text="When is the zebra project deadline?"))
             declined = serve.respond(session, dict(do="ask", text="What is the wifi password?"))
-        json.dumps(reply)
+            (self.folder / "old.md").write_text("# Spring plan\n\nThe zebra project deadline is June 9.")
+            self.run_tool("update", self.index)
+            disputed = serve.respond(session, dict(do="ask", text="When is the zebra project deadline?"))
+            (self.folder / "old.md").write_text("The zebra project deadline is June 9.\n\nThe zebra project deadline is June 12.")
+            self.run_tool("update", self.index)
+            twice = serve.respond(session, dict(do="ask", text="When is the zebra project deadline?"))
+        json.dumps([reply, disputed])
         self.assertEqual(reply["lines"], [dict(text="The zebra project deadline is June 3.", source=0)])
-        self.assertEqual([s["name"] for s in reply["sources"] + reply["conflicts"]], ["zebra.txt", "old.txt"])
+        self.assertEqual([s["name"] for s in reply["sources"]], ["zebra.txt"])
         self.assertIn(["June 3", True], reply["sources"][0]["text"])
         self.assertEqual((declined["kind"], bool(declined["passages"])), ("passages", True))
+        self.assertEqual((disputed["kind"], disputed["status"]), ("passages", serve.ask.DISPUTED))
+        self.assertEqual([p["name"] for p in disputed["passages"]], ["zebra.txt", "old.md"])
+        self.assertEqual("".join(text for text, _ in disputed["passages"][1]["text"]),
+                         "Spring plan: The zebra project deadline is June 9.")
+        self.assertEqual(["".join(text for text, _ in p["text"]) for p in twice["passages"]],
+                         ["The zebra project deadline is June 3.",
+                          "The zebra project deadline is June 9. ... The zebra project deadline is June 12."])
 
     def test_copies(self):
         names = ["a/essay.txt", "b/essay.txt", "c/essay old.txt"]

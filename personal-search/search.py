@@ -446,7 +446,7 @@ def open_command(directory, row):
 
 
 def show_query(query):
-    if query.corrected:
+    if query and query.corrected:
         print("Also tried: " + ", ".join(f"{a} as {b}" for a, b in query.corrected.items()))
 
 

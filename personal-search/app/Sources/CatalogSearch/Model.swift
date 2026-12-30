@@ -20,7 +20,10 @@ final class Model {
     /// A background check is running. It never blocks adding or removing.
     private(set) var checking = false
     private(set) var problem: String?
+    private(set) var progress: Progress?
     private(set) var skipped = [String]()
+    /// What was left out without an error, such as files of unsupported types.
+    private(set) var ignored: String?
     private(set) var checked: Date?
 
     /// Nil until the first look.
@@ -34,11 +37,16 @@ final class Model {
     /// Changes each time the panel opens, so the field takes focus.
     private(set) var openings = 0
 
+    /// False until the first document is opened from a search. Until then the panel shows the keys.
+    private(set) var learned = UserDefaults.standard.bool(forKey: "learned")
+
     @ObservationIgnored var close: () -> Void = {}
+    @ObservationIgnored var showSearch: () -> Void = {}
     @ObservationIgnored var showSettings: () -> Void = {}
     @ObservationIgnored var showWindow: (NSWindow) -> Void = { _ in }
     @ObservationIgnored var showCopies: () -> Void = {}
     @ObservationIgnored var trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    @ObservationIgnored var askProblem: () -> String? = { Ask.problem }
     @ObservationIgnored let setup: Setup
     @ObservationIgnored private let engine: Engine
     @ObservationIgnored private var searching = false
@@ -63,8 +71,29 @@ final class Model {
 
     /// With nothing to show, only the search bar is on screen.
     var compact: Bool {
-        guard ready, query.isEmpty, message == nil, case .documents = page else { return false }
+        guard !needsFolders, learned, query.isEmpty, message == nil, case .documents = page else { return false }
         return true
+    }
+
+    /// Nothing can be found until a folder with readable documents is added.
+    var needsFolders: Bool { !ready || status?.documents == 0 }
+
+    /// The reason an index is empty, when there is one.
+    var trouble: String? {
+        if let problem { return problem }
+        guard let sources = status?.sources, !sources.isEmpty, needsFolders else { return nil }
+        func names(_ sources: [Source]) -> String {
+            sources.map { URL(fileURLWithPath: $0.path).lastPathComponent }.joined(separator: ", ")
+        }
+        let locked = sources.filter { $0.denied == true }, missing = sources.filter(\.missing)
+        if !locked.isEmpty { return "No permission to read \(names(locked))." }
+        if !missing.isEmpty { return "\(names(missing)) was not found. Put it back, or choose another folder." }
+        return "Nothing to search in \(names(sources))."
+    }
+
+    /// macOS or the file's permissions keep the app out.
+    var denied: Bool {
+        problem?.hasPrefix("No permission") == true || status?.sources.contains { $0.denied == true } == true
     }
 
     /// Everything the arrow keys can reach on the current page.
@@ -134,8 +163,9 @@ final class Model {
 
     private func show(_ result: Documents, for wanted: String) {
         searched = wanted
+        // A search may finish after the index was cleared.
         found = result.documents.filter { document in
-            !removing.contains { document.best.path == $0 || document.best.path.hasPrefix($0 + "/") }
+            setup.ready && !removing.contains { document.best.path == $0 || document.best.path.hasPrefix($0 + "/") }
         }
         corrected = result.corrected
         closeMatch = result.close
@@ -146,7 +176,7 @@ final class Model {
     }
 
     func ask() {
-        guard ready, !query.isEmpty else { return }
+        guard !needsFolders, !query.isEmpty else { return }
         if case .thinking = page { return }
         page = .thinking
         message = nil
@@ -157,7 +187,10 @@ final class Model {
             guard turn == asked else { return }
             switch reply {
             case .answer(let answer): page = .answer(answer)
-            case .passages(let passages): page = .passages(passages)
+            case .passages(let passages):
+                // The tool only knows that Apple's model did not start. The app knows why.
+                let reason = passages.status.hasPrefix("On-device Apple model unavailable") ? askProblem() : nil
+                page = .passages(Passages(status: reason ?? passages.status, passages: passages.passages))
             case .documents(let result):
                 page = .documents
                 show(result, for: query)
@@ -196,6 +229,8 @@ final class Model {
         Task {
             switch await engine.request("open", target) {
             case .open(let opening):
+                learned = true
+                UserDefaults.standard.set(true, forKey: "learned")
                 close()
                 launch(opening, words)
             case .failed(let text): message = text
@@ -296,7 +331,9 @@ final class Model {
     // MARK: The index
 
     private func readStatus() async {
-        switch await engine.request("status") {
+        let reply = await engine.request("status")
+        guard setup.ready else { return }
+        switch reply {
         case .status(let value): status = value
         case .failed(let text): if !keepProblem { problem = text }
         default: break
@@ -334,17 +371,34 @@ final class Model {
         // A background check must not wipe an error from something the user did.
         if label != nil || !keepProblem { problem = nil }
         do {
-            let lines = try await setup.run(arguments) { running = $0 }
+            if arguments[0] == "clear" {
+                engine.stop()
+                try FileManager.default.removeItem(at: setup.index)
+                // A first index that was cut off can leave its unfinished copy here.
+                let folder = setup.index.deletingLastPathComponent()
+                for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) where name.hasPrefix(".index-") {
+                    try FileManager.default.removeItem(at: folder.appending(path: name))
+                }
+                (status, copies, skipped, ignored, checked) = (nil, nil, [], nil, nil)
+                (ready, work) = (false, nil)
+                return
+            }
+            let lines = try await setup.run(arguments, progress: { if label != nil { progress = $0 } }) { running = $0 }
             if arguments[0] != "remove" {
+                ignored = lines.first { $0.hasPrefix("Ignored ") }
                 skipped = lines.filter { $0.hasPrefix("Skipped ") }.map { String($0.dropFirst(8)) }
             }
             checked = .now
         } catch let failure as Failure {
             if label != nil || !(interrupted || keepProblem) { problem = failure.message }
         } catch {
-            if label != nil || !keepProblem { problem = "The search tool did not start. Try again." }
+            if label != nil || !keepProblem {
+                problem = arguments[0] == "clear" ? "The index could not be cleared. \(error.localizedDescription)"
+                    : "The search tool did not start. Try again."
+            }
         }
         running = nil
+        progress = nil
         checking = false
         if label != nil {
             work = nil
@@ -373,6 +427,9 @@ final class Model {
 
     func add(_ urls: [URL]) async {
         guard let first = urls.first else { return }
+        // The first folder leads straight to the first search, unless the user has moved on to another app.
+        let starting = needsFolders
+        defer { if starting, !needsFolders, problem == nil, NSApp?.isActive == true { showSearch() } }
         if ready {
             for url in urls {
                 await tool("Reading \(url.lastPathComponent)", ["add", setup.index.path, url.path])
@@ -407,6 +464,13 @@ final class Model {
         find()
     }
 
+    /// Deletes the stored text and the folder list. The user's own files are not touched.
+    func clearIndex() async {
+        clear()
+        await tool("Clearing the index", ["clear"])
+        clear()
+    }
+
     func quit() {
         running?.interrupt()
         engine.stop()
@@ -422,6 +486,7 @@ final class Model {
     }
 
     func choose() {
+        guard work == nil else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = true

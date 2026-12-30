@@ -72,6 +72,7 @@ struct Passages: Decodable {
 struct Source: Decodable, Identifiable {
     let path, name: String
     let missing: Bool
+    var denied: Bool?
     let documents: Int
     var id: String { path }
 }

@@ -11,12 +11,14 @@ import re
 import stat
 import subprocess
 import sys
+import time
 from typing import NamedTuple
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 
 PDF = Path(__file__).resolve().parents[1] / "build/personal-pdf"
 FORMATS = {"pdf", "docx", "pptx", "txt", "md", "html", "htm"}
+READS = "PDF, Word, PowerPoint, text, Markdown and web pages"
 # Installed packages and build output are not the user's documents. Generic
 # names only count as output beside the project file that produces them.
 PRUNED = {"node_modules", "bower_components", "__pycache__", "site-packages", "venv"}
@@ -45,7 +47,32 @@ def kind_of(path):
     return "html" if kind == "htm" else kind
 
 
+def progress(step, done, total, last=[0.0]):
+    """Tell the app how far along an update is, at most ten times a second."""
+    if "CATALOG_PROGRESS" in os.environ and (done == total or time.monotonic() - last[0] > 0.1):
+        last[0] = time.monotonic()
+        print(f"Progress {step} {done} {total}", flush=True)
+
+
+def denied(path):
+    """True when macOS or the file's permissions keep us out of a selected source."""
+    try:
+        if path.is_dir():
+            os.scandir(path).close()
+        else:
+            path.open("rb").close()
+    except PermissionError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
 def skip(path, reason):
+    if isinstance(reason, PermissionError):
+        reason = "no permission to read it"
+    elif isinstance(reason, OSError) and reason.strerror:
+        reason = reason.strerror
     text = f"Skipped {path}: {reason}"
     print("".join(c if c.isprintable() else " " for c in text), file=sys.stderr)
 
@@ -80,14 +107,14 @@ def selected(roots):
             info = check_local(path)
             if stat.S_ISDIR(info.st_mode):
                 if not root and pruned(path):
-                    ignored["hidden, package or build folders"] += 1
+                    ignored["folder", "of hidden, package or build files"] += 1
                     return
                 for child in sorted(path.iterdir()):
                     yield from visit(child)
             elif not stat.S_ISREG(info.st_mode):
                 skip(path, "not a regular file")
             elif path.suffix.lower()[1:] not in FORMATS:
-                ignored["files of unsupported types"] += 1
+                ignored["file", "of an unsupported type"] += 1
             else:
                 yield path
         except (OSError, ValueError) as error:
@@ -104,7 +131,7 @@ def selected(roots):
             continue
         yield from visit(path, root=True)
     if ignored:
-        print("Ignored " + ", ".join(f"{n} {why}" for why, n in sorted(ignored.items())) + ".",
+        print("Ignored " + ", ".join(f"{n} {what}{'s' * (n > 1)} {why}" for (what, why), n in sorted(ignored.items())) + ".",
               file=sys.stderr)
 
 

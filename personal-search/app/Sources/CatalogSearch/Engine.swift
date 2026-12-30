@@ -21,6 +21,9 @@ struct Setup {
                      index: support.appending(path: "index"))
     }()
 
+    /// The index folder as people see it.
+    var place: String { (index.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath }
+
     var ready: Bool { FileManager.default.fileExists(atPath: index.appending(path: "state.json").path) }
 
     /// The search tool never needs the network, so macOS denies it.
@@ -37,20 +40,37 @@ struct Setup {
     }
 
     /// Run one index command. Returns its messages, or throws the last one when it fails.
-    @MainActor func run(_ arguments: [String], started: (Process) -> Void) async throws -> [String] {
+    @MainActor func run(_ arguments: [String], progress: (Progress) -> Void = { _ in },
+                        started: (Process) -> Void) async throws -> [String] {
         let process = try process(arguments)
+        process.environment = ProcessInfo.processInfo.environment.merging(["CATALOG_PROGRESS": "1"]) { $1 }
         let output = Pipe()
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = output
         try process.run()
         started(process)
-        let reader = output.fileHandleForReading
-        let data = await Task.detached { reader.readDataToEndOfFile() }.value
+        var lines = [String]()
+        for try await line in output.fileHandleForReading.bytes.lines {
+            if let step = Progress(line) { progress(step) } else { lines.append(line) }
+        }
         await Task.detached { process.waitUntilExit() }.value
-        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
         if process.terminationStatus != 0 { throw Failure(message: Failure.clean(lines.last)) }
         return lines
+    }
+}
+
+/// How far along an index command is.
+struct Progress: Equatable {
+    let text: String
+    let part: Double
+
+    /// Reads "Progress read 3 40".
+    init?(_ line: String) {
+        let words = line.split(separator: " ")
+        guard words.count == 4, words[0] == "Progress", let done = Int(words[2]), let total = Int(words[3]), total > 0 else { return nil }
+        text = words[1] == "read" ? "Reading file \(done) of \(total)" : "Preparing passage \(done) of \(total)"
+        part = Double(done) / Double(total)
     }
 }
 

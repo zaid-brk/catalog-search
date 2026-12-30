@@ -37,10 +37,10 @@ struct SearchView: View {
     private var prompt: String { model.status.map { "Search \(counted($0.documents))" } ?? "Search your documents" }
 
     @ViewBuilder private var content: some View {
-        if !model.ready {
-            Empty(text: model.work ?? model.problem ?? "Nothing to search yet") {
-                if model.work == nil { Button("Choose folders", action: model.choose).controlSize(.large) }
-            }
+        if model.needsFolders {
+            Start(model: model)
+        } else if model.query.isEmpty, model.message == nil, case .documents = model.page {
+            Keys(model: model)
         } else if let message = model.message {
             Empty(text: message)
         } else if case .documents = model.page, model.found.isEmpty {
@@ -336,6 +336,113 @@ struct PassagesPage: View {
     }
 }
 
+// MARK: First launch
+
+/// Shown until there is something to search.
+struct Start: View {
+    let model: Model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            Text(model.work ?? model.trouble ?? "Choose folders to search").font(Style.font(22, .bold)).foregroundStyle(Style.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            if model.work != nil {
+                ProgressLine(progress: model.progress)
+            } else {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 22, verticalSpacing: 11) {
+                    fact("Reads", "PDF, Word, PowerPoint, text, Markdown and web pages")
+                    fact("Access", "Only what you choose, to find the text inside. macOS may ask you to allow it.")
+                    fact("Privacy", "Your files stay on this Mac and are never changed by searching.")
+                    fact("Stores", "The text it reads, in \(model.setup.place)")
+                }
+                HStack(spacing: 10) {
+                    Button(action: model.choose) {
+                        HStack(spacing: 8) { Text("Choose folders"); Keycap(name: "↩") }
+                    }
+                    .buttonStyle(Pill())
+                    if model.denied { Button("Open Privacy settings", action: openPrivacy).buttonStyle(Pill()) }
+                }
+                .font(Style.font(13)).foregroundStyle(Style.ink)
+            }
+        }
+        .frame(maxWidth: 600, alignment: .leading)
+        .padding(40)
+    }
+
+    private func fact(_ label: String, _ value: String) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(Style.quiet).fixedSize()
+            Text(value).foregroundStyle(Style.ink).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(Style.font(14))
+    }
+}
+
+/// The keys, until the first document is opened.
+struct Keys: View {
+    let model: Model
+    @AppStorage("shortcut") private var shortcut = Hotkey.Choice.shiftSpace
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(model.status.map { "Ready to search \(counted($0.documents))" } ?? "Search your documents")
+                    .font(Style.font(22, .bold)).foregroundStyle(Style.ink)
+                if !model.skipped.isEmpty || model.ignored != nil {
+                    Button(leftOut, action: model.showSettings).buttonStyle(.plain)
+                        .font(Style.font(13)).foregroundStyle(Style.quiet).underline()
+                }
+            }
+            Grid(alignment: .leading, horizontalSpacing: 22, verticalSpacing: 11) {
+                row(shortcut.symbols, shortcut == .off ? "Open search from the menu bar icon" : "Open search from any app")
+                row(["Type"], "Words you remember, or what the document is about")
+                row(["↑", "↓"], "See the passage each result matched")
+                row(["↩"], "Open the document. PDFs open on the right page.")
+            }
+        }
+        .frame(maxWidth: 600, alignment: .leading)
+        .padding(40)
+    }
+
+    private var leftOut: String {
+        model.skipped.isEmpty ? "Some files were left out" : "\(model.skipped.count) could not be read"
+    }
+
+    private func row(_ keys: [String], _ text: String) -> some View {
+        GridRow {
+            HStack(spacing: 4) { ForEach(keys, id: \.self) { Keycap(name: $0) } }.foregroundStyle(Style.quiet)
+            Text(text).font(Style.font(14)).foregroundStyle(Style.ink).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+struct ProgressLine: View {
+    let progress: Progress?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ProgressView(value: progress?.part ?? 0).progressViewStyle(.linear).tint(Style.amber)
+                .accessibilityLabel("Indexing")
+            Text(progress?.text ?? "Starting").monospacedDigit().font(Style.font(13)).foregroundStyle(Style.quiet)
+        }
+    }
+}
+
+struct Keycap: View {
+    let name: String
+
+    var body: some View {
+        Text(name).font(Style.font(11)).frame(minWidth: 20, minHeight: 20)
+            .padding(.horizontal, name.count > 1 ? 5 : 0)
+            .background(Style.key, in: RoundedRectangle(cornerRadius: 5))
+    }
+}
+
+@MainActor func openPrivacy() {
+    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!)
+}
+
 // MARK: The footer
 
 /// A button that looks like one, and lights up under the pointer.
@@ -371,7 +478,7 @@ struct Footer: View {
             .buttonStyle(Pill()).help("Folders and settings").accessibilityLabel("Folders and settings. \(note ?? "")")
             Spacer()
             if case .documents = model.page {} else { key("Back", ["esc"], model.back) }
-            if model.ready, !model.query.isEmpty { key("Ask", ["⌘", "↩"], model.ask) }
+            if !model.needsFolders, !model.query.isEmpty { key("Ask", ["⌘", "↩"], model.ask) }
             if model.selection != nil, !model.rows.isEmpty {
                 key("Show in Finder", ["⌥", "↩"], model.reveal)
                 key("Open", ["↩"]) { model.open() }
@@ -385,6 +492,7 @@ struct Footer: View {
 
     private var note: String? {
         if !model.ready { return nil }
+        if model.work != nil, let progress = model.progress { return progress.text }
         if let text = model.work ?? model.problem { return text }
         return model.status.map { counted($0.documents) }
     }
@@ -393,11 +501,7 @@ struct Footer: View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Text(name).foregroundStyle(Style.ink).padding(.trailing, 3)
-                ForEach(keys, id: \.self) { key in
-                    Text(key).font(Style.font(11)).frame(minWidth: 20, minHeight: 20)
-                        .padding(.horizontal, key.count > 1 ? 5 : 0)
-                        .background(Style.key, in: RoundedRectangle(cornerRadius: 5))
-                }
+                ForEach(keys, id: \.self) { Keycap(name: $0) }
             }
             .contentShape(Rectangle())
         }

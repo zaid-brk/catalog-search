@@ -8,6 +8,7 @@ from tokenizers import Tokenizer
 
 from bert import Bert
 import chunks
+import sources
 
 HUB = Path.home() / ".cache/huggingface/hub"
 NAME = "sentence-transformers/all-MiniLM-L6-v2"
@@ -48,9 +49,12 @@ class Encoder:
             except ImportError:
                 pass
         result = np.empty((len(texts), self.bert.config["hidden_size"]), dtype=np.float32)
+        done = 0
         for rows, hidden, mask in self.bert.batches(texts):
             vectors = (hidden * mask[..., None]).sum(1) / mask.sum(1, keepdims=True)
             result[rows] = vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+            done += len(rows)
+            sources.progress("prepare", done, len(texts))
         return result
 
     def bulk(self, texts):

@@ -1,4 +1,5 @@
 """Use real synthetic files and the local model. No network, test fixtures or daemon required."""
+import os
 from pathlib import Path
 import resource
 import subprocess
@@ -44,6 +45,36 @@ class Updates(unittest.TestCase):
 
     def cli(self, *args):
         return [sys.executable, search.__file__, args[0], self.index, *args[1:]]
+
+    def test_first_folder_messages(self):
+        """The app shows these as they are, so each says what to do next."""
+        def first(folder, *more):
+            result = subprocess.run([sys.executable, search.__file__, "index", folder, self.root / "new", *more],
+                                    capture_output=True, text=True, env={**os.environ, "CATALOG_PROGRESS": "1"})
+            return result.returncode, result.stdout, result.stderr
+
+        empty = self.root / "empty"
+        empty.mkdir()
+        (empty / "grades.xlsx").write_bytes(b"x")
+        code, _, errors = first(empty)
+        self.assertEqual(code, 1)
+        self.assertIn("Nothing to search in empty. Supported files are PDF", errors)
+        self.assertIn("Ignored 1 file of an unsupported type.", errors)
+
+        empty.chmod(0)
+        self.addCleanup(empty.chmod, 0o700)
+        code, _, errors = first(empty)
+        self.assertEqual(code, 1)
+        self.assertIn("No permission to read empty.", errors)
+        self.assertNotIn("Errno", errors)
+        blank = self.root / "blank"
+        blank.mkdir()
+        self.assertIn("No permission to read empty. Allow", first(empty, "--also", blank)[2])
+
+        code, output, _ = first(self.folder)
+        self.assertEqual(code, 0)
+        self.assertIn("Progress read 1 1\n", output)
+        self.assertIn("Progress prepare 1 1\n", output)
 
     def test_reuse_and_stale_location(self):
         note = self.folder / "new.md"

@@ -94,6 +94,7 @@ def status(session):
     return dict(kind="status", passages=len(session.meta["passages"]),
                 changed=datetime.fromtimestamp(base.stat().st_mtime).timestamp(),
                 sources=[dict(path=root, name=search.home(root), missing=not Path(root).exists(),
+                              denied=sources.denied(Path(root)),
                               documents=sum(store.permitted(doc, [root]) for doc in docs))
                          for root in session.roots])
 

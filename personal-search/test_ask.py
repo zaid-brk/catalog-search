@@ -243,6 +243,14 @@ class Grounding(unittest.TestCase):
 
 
 class Disputes(unittest.TestCase):
+    def test_numbered(self):
+        for text, expected in [("Labs 3 and 4", {("lab", "3"), ("lab", "4")}), ("Exams 1-3", {("exam", n) for n in "123"}),
+                               ("Section A & B lab", {("section", "A"), ("section", "B")}), ("Part A/B", {("part", "A"), ("part", "B")}),
+                               ("Groups A, B and C", {("group", n) for n in "ABC"}), ("demo your lab w/ a partner", set()),
+                               ("the lab I missed", set()), ("project e-portfolio", set()), ("PEAP 208", set()),
+                               ("WebAssign 12.2", {("webassign", "12.2")}), ("Lab 1.2", {("lab", "1.2")})]:
+            self.assertEqual(disputes.numbered(text), expected, text)
+
     def test_terms(self):
         for text, expected in [("courses/Fall-2026/OS", {("fall", 2026)}), ("2027 Spring", {("spring", 2027)}),
                                ("last fall's lab", {("fall", None)}), ("OS_Fall26_notes", {("fall", 2026)}), ("SP27", {("spring", 2027)}),
@@ -461,6 +469,14 @@ class Ask(unittest.TestCase):
         self.write(change="MATH 251 Exam 2: March 7", late="Assignment B is due May 12.")
         self.assertEqual(len(self.withheld("When is MATH 251 Exam 2?", "MATH 251 Exam 2 is on March 5.")), 2)
         self.assertEqual(len(self.withheld("When is Assignment B due?", "Assignment B is due May 9.")), 2)
+
+    def test_lists_of_items(self):
+        self.write(bio="Section A & B lab practical is October 9.", labs="Labs 3 and 4 are due October 12.")
+        self.assertIsNone(self.withheld("When is the Section B lab practical?", "The Section B lab practical is October 9."))
+        self.assertIsNone(self.withheld("When is lab 4 due?", "Labs 3 and 4 are due October 12."))
+        self.write(late="Lab 4 is due October 14.", other="Lab 5 is due October 20.")
+        self.assertEqual(self.withheld("When is lab 4 due?", "Labs 3 and 4 are due October 12."),
+                         ["Labs 3 and 4 are due October 12.", "Lab 4 is due October 14."])
 
     def test_possessives_and_rooms_in_one_building(self):
         self.write(page="Applications for the Dean's Scholarship close on February 27.",

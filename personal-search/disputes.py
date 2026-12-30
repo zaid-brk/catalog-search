@@ -26,8 +26,11 @@ NAMED = re.compile(r"\b(?:according to|based on|per)\s+(?:the\s+|my\s+|our\s+)?(
                    r"rubric|handout|email|notes|slides|file|document|pdf))\b", re.I)
 COURSE = re.compile(r"\b[A-Z]{2,5}[\s-]?\d{3}\b")
 LIMIT = re.compile(r"\b(?:by|until|till|before|through)\b", re.I)
-# Part A and part b, but not "the lab I missed" or "lab a week".
-LETTERED = re.compile(rf"\b((?i:{grounding.ITEM}|group|option|essay|form))\s+([A-HJ-Zb-hj-z])\b(?!['\u2019])")
+# "Quiz 1", "labs 3 and 4", "WebAssign 12.1-12.3" and "Part A/B", but not "the lab I missed" or "lab w/ partner".
+JOIN = r"\s*(?:and|or|to|through|[&/-])\s*"
+COUNTED, LETTERED = (re.compile(rf"\b({name})\s*#?({one}(?:\s*,\s*{one})*(?:,?{JOIN}{one})?)(?!\s*%)") for name, one in [
+    (r"[A-Za-z]{2,}", r"\d{1,2}(?:\.\d+)*\b"),
+    (rf"(?i:(?:{grounding.ITEM}|group|option|essay|form)s?)\s", r"[A-HJ-Zb-hj-vxz]\b(?!['\u2019]|[-.]\w)")])
 WHERE = re.compile(r"\bwhere\b|\b(?:what|which)\s+(?:room|building|hall|place|location)\b", re.I)
 DAY_ONLY = re.compile(r"\b(?:what|which)\s+(?:day|date|month|weekday)\b", re.I)
 
@@ -108,8 +111,7 @@ def mislabeled(question, claim, quote):
     asked, used = numbered(question), moments(claim)
     holders = [numbered(line) for line, _ in grounding.lines(quote)
                if any(moments(line)[kind] & used[kind] for kind in used)]
-    return bool(holders) and all(any(name == kind and number != value for name, number in asked for kind, value in found)
-                                 and not asked & found for found in holders)
+    return bool(holders) and all(differ(asked, found) for found in holders)
 
 
 def version(line, item):
@@ -207,12 +209,22 @@ def numbered(text):
 
     Longer numbers are left out, since PEAP 208 is a room.
     """
-    pairs = {(lexical.stem(name.lower()), number) for name, number in re.findall(
-        r"\b([A-Za-z]{2,})\s*#?(\d{1,2}(?:\.\d+)*)\b(?!\s*%)", grounding.undated(text))}
+    pairs = set()
+    for name, listed in COUNTED.findall(grounding.undated(text)):
+        found = re.findall(r"\d+(?:\.\d+)*", listed)
+        if re.search(r"\d\s*(?:-|to|through)\s*\d", listed) and found[-1].isdigit() and found[-2].isdigit():
+            found += map(str, range(int(found[-2]), int(found[-1])))
+        pairs |= {(lexical.stem(name.lower()), number) for number in found}
     decimals = {(name, number.split(".")[0]) for name, number in pairs if "." in number}
     known = {(lexical.stem(name), number) for name, number in grounding.labels(text)}
-    known |= {(lexical.stem(name.lower()), letter.upper()) for name, letter in LETTERED.findall(text)}
+    known |= {(lexical.stem(name.strip().lower()), letter.upper()) for name, listed in LETTERED.findall(text)
+              for letter in re.findall(r"\b[A-Za-z]\b", listed)}
     return known - decimals | {(name, number) for name, number in pairs if name not in lexical.STOP and name not in GENERIC}
+
+
+def differ(one, two):
+    """True when both number the same kind of thing and share none, such as lab 3 and labs 4 and 5."""
+    return any(not {pair for pair in one if pair[0] == kind} & two for kind in {k for k, _ in one} & {k for k, _ in two})
 
 
 def labels(line, item):
@@ -275,10 +287,9 @@ def same_thing(question, claim, about, line, item, other, before, rival):
     asked, ours, rivals = numbered(question), labels(line, item), labels(other, rival)
     known = grounding.terms(question) | grounding.terms(claim)
     hidden = bool(modifiers(line, about) - known or ours - asked - numbered(claim))
-    if not {(lexical.stem(name), number) for name, number in grounding.labels(question)} & asked <= rivals or any(
-            name == kind and (kind, value) not in asked for name, _ in asked for kind, value in rivals):
+    if not {(lexical.stem(name), number) for name, number in grounding.labels(question)} & asked <= rivals or differ(asked, rivals):
         return False
-    if not hidden and any(name == kind and number != value for name, number in ours for kind, value in rivals):
+    if not hidden and differ(ours, rivals):
         return False
     shared = ITEMS & wanted & theirs or ACTIONS & wanted and ACTIONS & theirs
     if ITEMS & wanted and ITEMS & theirs and not shared:

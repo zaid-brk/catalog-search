@@ -79,6 +79,9 @@ class Bert:
         encodings = self.tokenizer.encode_batch(inputs)
         order = sorted(range(len(encodings)), key=lambda i: len(encodings[i].ids))
         groups = [order[start:start + size] for start in range(0, len(order), size)]
+        if len(groups) == 1:  # A search query does not need threads.
+            yield groups[0], *self.hidden([encodings[i] for i in groups[0]])
+            return
         with ThreadPoolExecutor(4) as pool:
             # A few at a time, so finished batches do not pile up in memory.
             for start in range(0, len(groups), 16):

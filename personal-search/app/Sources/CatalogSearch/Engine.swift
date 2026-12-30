@@ -5,12 +5,15 @@ struct Setup {
     let python, tool, index: URL
 
     static let shared: Setup = {
-        // The app carries everything it needs. The variables are for running it from a clone.
+        // The app carries everything it needs.
         let environment = ProcessInfo.processInfo.environment
-        let resources = Bundle.main.resourceURL ?? URL(fileURLWithPath: "/")
-        let repository = environment["CATALOG_REPOSITORY"].map { URL(fileURLWithPath: $0) } ?? resources
-        let python = environment["CATALOG_PYTHON"].map { URL(fileURLWithPath: $0) }
-            ?? resources.appending(path: "python-runtime/bin/python3.13")
+        var repository = Bundle.main.resourceURL ?? URL(fileURLWithPath: "/")
+        var python = repository.appending(path: "python-runtime/bin/python3.13")
+        #if DEBUG
+        // For "swift run" in a clone. A released app must only run its own code.
+        if let path = environment["CATALOG_REPOSITORY"] { repository = URL(fileURLWithPath: path) }
+        if let path = environment["CATALOG_PYTHON"] { python = URL(fileURLWithPath: path) }
+        #endif
         let support = environment["CATALOG_DATA"].map { URL(fileURLWithPath: $0) }
             ?? URL.applicationSupportDirectory.appending(path: "Catalog Search")
         return Setup(python: python,

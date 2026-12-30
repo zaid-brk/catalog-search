@@ -33,7 +33,7 @@ expect "L07.pdf, page 14" "$found"
 hit=$(echo "$found" | grep -o 'hit-[0-9a-f]*' | head -1)
 expect '"page": "14"' "$(printf '{"id":1,"do":"open","text":"%s"}\n' "$hit" | tool serve "$folder/index")"
 # With the home folder blocked, Apple's model cannot load. Ask must fall back to passages.
-expect "Closest passages" "$(tool ask "$folder/index" "When is the kernel lab due?")"
+expect "On-device Apple model unavailable" "$(tool ask "$folder/index" "When is the kernel lab due?")"
 expect "October 30" "$(tool ask "$folder/index" "When is the kernel lab due?")"
 codesign --verify --deep --strict "$app"
 echo "ok: signature unchanged after use"

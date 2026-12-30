@@ -58,6 +58,10 @@ done
 xcrun swift build -c release -Xswiftc -file-prefix-map -Xswiftc "$repository=."
 binary="$(xcrun swift build -c release --show-bin-path)/CatalogSearch"
 cp "$binary" "$app/Contents/MacOS/CatalogSearch"
+# The fallback path to the builder's Xcode is never needed: macOS has the Swift libraries.
+otool -l "$app/Contents/MacOS/CatalogSearch" | awk '$1 == "path" && /Xcode|CommandLineTools/ {print $2}' | while read -r path; do
+    xcrun install_name_tool -delete_rpath "$path" "$app/Contents/MacOS/CatalogSearch"
+done
 xcrun strip -S "$app/Contents/MacOS/CatalogSearch" "$resources"/build/*
 
 # Python without the parts the search tool never loads.
@@ -80,7 +84,7 @@ done
 for file in __init__ embeddings ranking worker; do cp "$repository/python/catalog_search/$file.py" "$resources/python/catalog_search/"; done
 cp "$downloads/config.json" "$downloads/tokenizer.json" "$downloads/model.safetensors" "$resources/model/"
 cp "$downloads/pooling.json" "$resources/model/1_Pooling/config.json"
-cp licenses/* "$resources/licenses/"
+cp -R licenses/ "$resources/licenses/"
 # The app runs Python with -B, so compile now. Paths inside stay relative to the app.
 find "$runtime" "$resources/personal-search" "$resources/python" -name __pycache__ -prune -exec rm -rf {} +
 "$runtime/bin/python3.13" -E -s -B -m compileall -q --invalidation-mode unchecked-hash -s "$resources" \
@@ -110,7 +114,7 @@ for folder in Desktop Documents Downloads; do
 done
 
 # Nothing may point back at the Mac that built it.
-if grep -rlF -e "$repository" -e "$HOME/" "$app"; then
+if grep -rlF -e "$repository" -e "$HOME/" -e /Applications/Xcode.app "$app"; then
     echo "The files above contain a path from this Mac." >&2
     exit 1
 fi

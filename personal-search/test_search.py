@@ -167,7 +167,8 @@ class Files(Search):
         self.write("app/dist/out.txt", "Parachutes hiddenword")
         self.write("dist/essay.txt", "A folder called dist outside a project is kept.")
         session = self.session()
-        self.assertEqual({Path(d["path"]).name for d in session.meta["documents"].values()},
+        # Newer Python versions can read damaged.html, older ones skip it.
+        self.assertEqual({Path(d["path"]).name for d in session.meta["documents"].values()} - {"damaged.html"},
                          {"L09.pptx", "page.html", "essay.txt", "open.html"})
         self.assertNotIn("hiddenword", json.dumps(session.meta["passages"]))
         hit = session.search("retrorockets")[1][0]

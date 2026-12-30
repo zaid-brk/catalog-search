@@ -41,12 +41,23 @@ docs() { ~/catalog-search/.venv-semantic/bin/python ~/catalog-search/personal-se
 
 ## Mac app
 
-After the setup above, build the app and open it. It uses this clone, so keep the clone where it is.
+The app carries its own search engine, Python and search model. Once built, it needs neither this clone nor the setup above, and it never downloads anything.
+
+| | |
+| --- | --- |
+| Mac | Apple silicon |
+| macOS | 14 or later. Tested only on macOS 26.6. |
+| Download | 113 MB |
+| Disk | 172 MB, plus the index |
+| Apple Intelligence | Optional. Without macOS 26 and Apple Intelligence, Ask shows the closest passages instead of an answer. |
+
+To build it you need Xcode Command Line Tools, Boost 1.75+ and CMake 3.24+. The first build downloads about 120 MB of pinned parts and checks each one.
 
 ```sh
 personal-search/app/build-app.sh
-open "personal-search/app/.build/Catalog Search.app"
 ```
+
+Move `personal-search/app/.build/Catalog Search.app` to Applications and open it. The same folder has a zip of the app. It is signed only for the Mac that built it, so another Mac will refuse to open it until it is signed with a Developer ID and notarized. Licenses for everything inside are in `Contents/Resources/licenses`.
 
 Choose the folders to search. Then press Shift + Command + Space in any app and type what you remember.
 
@@ -62,7 +73,7 @@ The app checks for changed files every five minutes and when you open it. Add or
 
 When the same file is saved in more than one place, **Review copies** lists every exact copy. Select the ones you do not need and confirm to move them to the Trash. The app reads them again first, always keeps one copy, and never changes your files any other way.
 
-The index is in `~/Library/Application Support/Catalog Search`. macOS may ask once for access to the folders you chose, and to the folder that holds this clone.
+The index is in `~/Library/Application Support/Catalog Search`. macOS may ask once for access to the folders you chose.
 
 ## Use the terminal
 
@@ -135,7 +146,10 @@ swiftc personal-search/fixture.swift -o build/personal-fixture
 cd personal-search
 ../.venv-semantic/bin/python -m unittest test_search test_serve test_updates test_ask test_evaluate
 swift test --package-path app
+app/check-app.sh app/.build/Catalog-Search-0.2.0-arm64.zip ../build/personal-fixture
 ../.venv-semantic/bin/python evaluate.py --ask --show
 ```
+
+`check-app.sh` runs the packaged app with the network, your home folder, Homebrew and the developer tools blocked.
 
 To measure your own documents, write questions as described at the top of `evaluate.py` and pass the index and the file. Results are in [RESULTS.md](RESULTS.md).

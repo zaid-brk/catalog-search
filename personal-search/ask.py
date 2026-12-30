@@ -319,7 +319,21 @@ def contested(session, question, claims, cited, used, passages, around, **filter
     everything = [passage(session, row, row["text"], [(key, row)])
                   for key, row, owner in zip(catalog.ids, catalog.rows, catalog.owner) if allowed[owner]]
     checked = [(text, used[number], cited[number]["quote"]) for text, number in claims]
-    found = [(item, line) for item, line in disputes.find(question, checked, everything) if session.live(item["document"])]
+    sides = []
+
+    def add(item, line):
+        start = item["text"].find(line)
+        citation = locate(item, start, start + len(line))
+        if citation and not any(citation["quote"] in old["quote"] and citation["document"] == old["document"]
+                                for old in [*cited, *(old for _, old in sides)]):
+            sides.append((item, citation))
+    disputed = False
+    for item, line in disputes.find(question, checked, everything):
+        if session.live(item["document"]):
+            disputed = True
+            add(item, line)
+        if len(sides) == MOST:
+            break
     # Other values, such as points, are compared by similar wording among the closest passages.
     about = grounding.names(question) | places(question, session)
     facts = [(item, line) for text, item, quote in checked for line, _ in grounding.lines(quote)
@@ -328,15 +342,9 @@ def contested(session, question, claims, cited, used, passages, around, **filter
             item for item in passages if not missing(about, around[id(item)])], session.get_encoder().encode):
         line = item["text"][start:end]
         if not any(disputes.settled(question, grounding.topic(ours), ours, source, line, item) for source, ours in facts):
-            found.append((item, line))
-    sides = []
-    for item, line in found:
-        start = item["text"].find(line)
-        citation = locate(item, start, start + len(line))
-        if citation and not any(citation["quote"] in old["quote"] and citation["document"] == old["document"]
-                                for old in [*cited, *(old for _, old in sides)]):
-            sides.append((item, citation))
-    if not found:
+            disputed = True
+            add(item, line)
+    if not disputed:
         return []
     sides = [*zip(used, cited), *sides][:MOST]
     shared = os.path.commonpath([Path(item["name"]).parent for item, _ in sides])

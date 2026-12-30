@@ -431,6 +431,27 @@ class Ask(unittest.TestCase):
         self.assertEqual(len(self.withheld("When is the tuition payment deadline?", "The tuition payment deadline is January 12.")), 2)
         self.assertEqual(len(self.withheld("When is reading log 2 due?", "Reading log 2 is due September 23.")), 2)
 
+    def test_common_course_formats_still_answer(self):
+        self.write(Fall_2026__flyer="Spring Career Fair prep\nResume drop deadline: November 5",
+                   math="WebAssign 12.1 due January 24.\nWebAssign 12.2 due January 31.",
+                   circuits="Lab 4 prelab is due March 1. Lab 4 performed March 2.\nLab 4 report is due March 8.")
+        for question, claim in [
+                ("When is the resume drop deadline for the Spring Career Fair?", "The resume drop deadline is November 5."),
+                ("When is WebAssign 12.2 due?", "WebAssign 12.2 is due January 31."),
+                ("When is the Lab 4 report due?", "Lab 4 report is due March 8.")]:
+            self.assertIsNone(self.withheld(question, claim), question)
+        self.write(update="WebAssign 12.2 due February 2.", mail="Lab 4 is due March 10.")
+        self.assertEqual(len(self.withheld("When is WebAssign 12.2 due?", "WebAssign 12.2 is due January 31.")), 2)
+        self.assertEqual(len(self.withheld("When is the Lab 4 report due?", "Lab 4 report is due March 8.")), 2)
+
+    def test_possessives_and_rooms_in_one_building(self):
+        self.write(page="Applications for the Dean's Scholarship close on February 27.",
+                   mail="The Dean's Scholarship application deadline is February 20.",
+                   gym="The fitness assessment is in PEAP 208.", pool="The fitness assessment takes place in PEAP 116.")
+        self.assertEqual(len(self.withheld("When does the Dean's Scholarship application close?",
+                                           "The Dean's Scholarship application closes on February 20.")), 2)
+        self.assertEqual(len(self.withheld("Where is the fitness assessment?", "The fitness assessment is in PEAP 208.")), 2)
+
     def test_a_document_can_correct_itself(self):
         fixed = "Correction: the archive paper is due November 30, not November 20."
         self.write(syllabus="The archive paper is due November 20.\n" + fixed)

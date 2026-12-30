@@ -43,9 +43,9 @@ DUE = words("due deadline submit submission turn hand upload close closes")
 VERSIONS = grounding.NEWS | words("original originally old initial initially previous previously latest amended moves current currently recent")
 # A line with one of these is about another step, not the due date.
 EVENTS = words("discuss discussed discussion open opens opened release released assign assigned post posted available grade graded "
-               "grades return returned feedback review reviewed reviewing session workshop talk talked office hours start starts begin begins")
+               "grades perform performed return returned feedback review reviewed reviewing session workshop talk talked office hours start starts begin begins")
 # Words that make another item out of the same subject, such as "essay draft".
-PARTS = words("draft outline practice sample mock makeup bibliography checkpoint milestone demo slides video rough peer optional "
+PARTS = words("prelab postlab draft outline practice sample mock makeup bibliography checkpoint milestone demo slides video rough peer optional "
               "handout rubric topic topics solution solutions guide group party trip")
 VERBS = words("finish complete accept send bring returning get have give giving")
 GENERIC = DUE | VERSIONS | words(
@@ -80,10 +80,19 @@ def term(item, line=""):
         found for found in seasons(item["text"]) if found[1]}
 
 
+def titled(question, item):
+    """True when a season is part of a name the passage uses too, such as "Spring Career Fair" or "Silent Spring"."""
+    found = [word.lower() for word in lexical.WORD.findall(question)]
+    text = " ".join(word.lower() for word in lexical.WORD.findall(item["name"] + " " + item["context"] + " " + item["text"]))
+    skip = lexical.STOP | set("last next previous past original revised new this".split())
+    return any(one in SEASONS and not two.isdigit() and two not in skip or two in SEASONS and one not in skip
+               for one, two in zip(found, found[1:]) if f" {one} {two} " in f" {text} ")
+
+
 def out_of_term(question, item, line):
     """True when the question names a term and this text belongs to another."""
     wanted, own = asked_terms(question), term(item, line)
-    return bool(wanted and own) and not compatible(wanted, own)
+    return bool(wanted and own) and not compatible(wanted, own) and not titled(question, item)
 
 
 def holding(claim, quote):
@@ -192,14 +201,19 @@ def subject(question, line, item, before):
 
 
 def numbered(text):
-    """Numbered things of any kind, such as journal 2, besides the usual labs and chapters."""
-    pairs = re.findall(r"\b([A-Za-z]{3,})\s*#?(\d{1,3})\b(?!\s*%)", grounding.undated(text))
-    return grounding.labels(text) | {(lexical.stem(name.lower()), number) for name, number in pairs
-                                     if name.lower() not in lexical.STOP and lexical.stem(name.lower()) not in GENERIC}
+    """Numbered things of any kind, such as journal 2 or WebAssign 12.1, besides the usual labs and chapters.
+
+    Longer numbers are left out, since PEAP 208 is a room.
+    """
+    pairs = {(lexical.stem(name.lower()), number) for name, number in re.findall(
+        r"\b([A-Za-z]{2,})\s*#?(\d{1,2}(?:\.\d+)*)\b(?!\s*%)", grounding.undated(text))}
+    decimals = {(name, number.split(".")[0]) for name, number in pairs if "." in number}
+    known = {(lexical.stem(name), number) for name, number in grounding.labels(text)}
+    return known - decimals | {(name, number) for name, number in pairs if name not in lexical.STOP and name not in GENERIC}
 
 
 def labels(line, item):
-    return numbered(line) or grounding.labels(item["context"]) or grounding.labels(Path(item["name"]).stem)
+    return numbered(line) or numbered(item["context"]) or numbered(Path(item["name"]).stem)
 
 
 def modifiers(line, about):
@@ -210,8 +224,9 @@ def modifiers(line, about):
 
 
 def neighbors(line, about):
-    """Words that touch the subject on each side, as in "shell lab demo"."""
-    text = grounding.undated(line)
+    """Words that touch the subject on each side, as in "shell lab demo". Its number does not count."""
+    text = re.sub(r"['\u2019]s\b", "", grounding.undated(line))
+    text = re.sub(r"(?<=[A-Za-z])\s*#?\d+(?:\.\d+)*(?=\s+[a-z])", "", text)
     found = [(lexical.stem(m[0].lower()), m.start(), m.end()) for m in lexical.WORD.finditer(text)]
     before, after = set(), set()
     for left, right in zip(found, found[1:]):
@@ -257,7 +272,7 @@ def same_thing(question, claim, about, line, item, other, before, rival):
     asked, ours, rivals = numbered(question), labels(line, item), labels(other, rival)
     known = grounding.terms(question) | grounding.terms(claim)
     hidden = bool(modifiers(line, about) - known or ours - asked - numbered(claim))
-    if not grounding.labels(question) <= rivals or any(
+    if not {(lexical.stem(name), number) for name, number in grounding.labels(question)} & asked <= rivals or any(
             name == kind and (kind, value) not in asked for name, _ in asked for kind, value in rivals):
         return False
     if not hidden and any(name == kind and number != value for name, number in ours for kind, value in rivals):
@@ -271,9 +286,12 @@ def same_thing(question, claim, about, line, item, other, before, rival):
     place = GENERIC | SAME | ACTIONS | wanted | VERBS | grounding.terms(" ".join([*Path(rival["name"]).parent.parts, *COURSE.findall(other)]))
     if (PARTS | ITEMS - SAME) & topic(head(other)) - wanted:
         return False
+    # "Lab 4 prelab" is not the lab 4 report, but "lab 4" may be.
+    named = (SAME | ACTIONS) & topic(question)
+    absent = named and not named & theirs and not (ACTIONS & named and ACTIONS & theirs)
     left, right = (found - place - lexical.STOP - {t for t in found if t.isdigit()} for found in neighbors(other, about))
     # "The field trip" is not the field report, but "the poster goes" is still the poster.
-    return not (left if not hidden else set()) and not (
+    return not (left if not hidden else set()) and not (right and absent) and not (
         right and (ITEMS | ACTIONS) & wanted and not shared and not (ITEMS | ACTIONS) & about)
 
 
@@ -286,6 +304,8 @@ def specific(item, question, about):
 def settled(question, about, line, item, rival_line, rival):
     """True when the question itself says to use our statement and not the rival."""
     wanted, ours, theirs = asked_terms(question), term(item, line), term(rival, rival_line)
+    if titled(question, item) or titled(question, rival):
+        wanted = set()
     elsewhere = bool(ours and theirs) and not compatible(ours, theirs)
     if wanted and theirs and not compatible(wanted, theirs):
         return not ours or compatible(wanted, ours)

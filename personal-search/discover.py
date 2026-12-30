@@ -33,9 +33,10 @@ QUESTION = re.compile(r"^\s*(?:who|what|when|why|how|which|does|do|did|is|are|ca
 ANY = re.compile(r"\b(?:all|s|documents?|files?|notes?|(?:any|every|some)?things?|stuff|modified|edited|changed|saved|recent|new)\b", re.I)
 
 
-def named_kinds(term):
-    """Kinds a search term asks for. Terms are stemmed, so "slide" arrives as "slid"."""
-    return {kind for pattern, kind in KINDS if pattern.search(term) or pattern.search(term + "e")}
+def named_kinds(words):
+    """Search terms that ask for a kind of file. Read before stemming, which turns "sliding" into "slid" too."""
+    return {lexical.stem(word.lower()): kind for word in lexical.WORD.findall(words)
+            for pattern, kind in KINDS if pattern.search(word)}
 
 
 Query = namedtuple("Query", "text words terms kinds period corrected subject")
@@ -148,12 +149,12 @@ class Catalog:
         for slides counts as naming a deck even when its filename says L07.
         """
         found = np.zeros((len(query.terms), len(self.docs)), dtype=bool)
+        kinds = named_kinds(query.words)
         for i, term in enumerate(query.terms):
             short = {term[:n] for n in range(4, len(term))} if term.isalpha() else set()
-            typed = named_kinds(term)
             for j, names in enumerate(fields):
                 found[i, j] = term in names or bool(short & names) or bool(
-                    typed and self.matches_kind(self.info[j], typed))
+                    term in kinds and self.matches_kind(self.info[j], {kinds[term]}))
         rarity = np.log1p((len(self.docs) - found.sum(1) + 0.5) / (found.sum(1) + 0.5))
         return rarity @ found / max(rarity.sum(), 1e-9)
 
@@ -190,8 +191,8 @@ class Catalog:
         named, titled = self.naming(query, self.names), self.naming(query, self.titles)
         kind = np.array([self.matches_kind(doc, query.kinds) for doc in self.info])
         # The right kind counts for more when the document also has the other words. "Lecture" alone fits every deck.
-        rest = [term for term in query.terms if not named_kinds(term)]
-        fit = kind * self.per_document(self.keywords.score(rest)[1]) if rest else kind
+        kinds = named_kinds(query.words)
+        fit = kind * self.per_document(self.keywords.score([term for term in query.terms if term not in kinds])[1])
         return passage, dict(best=best, spread=spread, nearest=self.per_document(similarity, -1),
                              covered=self.per_document(coverage), named=named, whole=named > 0.99, titled=titled,
                              kind=kind, fit=fit,

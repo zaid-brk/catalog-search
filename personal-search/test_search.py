@@ -292,9 +292,14 @@ class Discovery(Search):
             deck(self.folder / f"L0{i}.pptx", [title, f"{title}\n{text}"])
         self.assertEqual(self.names(self.session(), "penalty for skipping lecture")[0], "Syllabus.md")
 
-    def test_slides_name_a_deck(self):
-        self.assertEqual([discover.named_kinds(term) for term in lexical.query_terms("slides lecture decks pdf zombie")],
-                         [{"slides"}, {"slides"}, {"slides"}, {"pdf"}, set()])
+    def test_sliding_does_not_ask_for_slides(self):
+        """Both words have the same stem."""
+        self.write("Transport.md", "The TCP sliding window limits how much unacknowledged data is in flight.")
+        deck(self.folder / "Budget talk.pptx", ["Budget", "Club budget\nSnacks cost forty dollars."])
+        session = self.session()
+        self.assertEqual(self.names(session, "sliding", mode="keyword"), ["Transport.md"])
+        self.assertEqual(self.names(session, "slides", mode="keyword")[0], "Budget talk.pptx")
+        self.assertEqual(self.names(session, "how does the sliding window work")[0], "Transport.md")
 
 
 class Parsing(unittest.TestCase):

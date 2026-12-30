@@ -392,8 +392,13 @@ final class Model {
             if label != nil || !(interrupted || keepProblem) { problem = failure.message }
         } catch {
             if label != nil || !keepProblem {
-                problem = arguments[0] == "clear" ? "Some stored text could not be deleted. Open Catalog Search again to retry. \(error.localizedDescription)"
-                    : "The search tool did not start. Try again."
+                problem = if arguments[0] != "clear" {
+                    "The search tool did not start. Try again."
+                } else if setup.ready {
+                    "The index could not be cleared. \(error.localizedDescription)"
+                } else {
+                    "Some stored text could not be deleted. Open Catalog Search again to retry. \(error.localizedDescription)"
+                }
             }
         }
         running = nil

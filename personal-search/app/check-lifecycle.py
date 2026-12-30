@@ -35,6 +35,8 @@ def tool(*arguments, **options):
 def ask(index, action, text=""):
     line = json.dumps(dict(id=1, do=action, text=text)) + "\n"
     result = subprocess.run(command("serve", index), input=line, capture_output=True, text=True, env=ENV)
+    if result.returncode:
+        sys.exit(f"{action} failed: {result.stderr}")
     return json.loads(result.stdout.splitlines()[-1])
 
 
@@ -52,7 +54,8 @@ def cut_off(how, *arguments):
     if not any(line.startswith("Progress prepare") for line in process.stdout):
         sys.exit("The tool finished before it could be stopped.")
     process.send_signal(how)
-    process.wait()
+    if process.wait() not in (130, -signal.SIGKILL):
+        sys.exit("The tool was not cut off.")
 
 
 def check(name, passed):
@@ -71,9 +74,12 @@ def main():
     for i in range(150):
         (notes / f"{i}.md").write_text("\n\n".join(f"Note {i}.{k} BADGER on paging, locks and sockets. " * 6 for k in range(8)))
 
-    lookup = [*command()[:3], "/usr/bin/nc", "-z", "-w", "1", "example.com", "443"]
-    check("the trap catches a connection", subprocess.run(lookup, capture_output=True).returncode == -signal.SIGKILL)
-    check("fresh index", "from 3 documents" in tool("index", school, index, "--also", club))
+    for kind, host in (("a name lookup", "example.com"), ("a connection", "127.0.0.1")):
+        attempt = [*command()[:3], "/usr/bin/nc", "-z", "-w", "1", host, "443"]
+        check(f"the trap catches {kind}", subprocess.run(attempt, capture_output=True).returncode == -signal.SIGKILL)
+    originals = {path: path.read_bytes() for folder in (school, club, notes) for path in folder.iterdir()}
+    output = tool("index", school, index, "--also", club)
+    check("fresh index", "from 3 documents" in output and "Skipped" not in output and stored(index, "OTTER"))
     hit = ask(index, "find", "semaphore maintains a counter")["documents"][0]
     check("PDF opens on its page", hit["name"] == "L07.pdf" and ask(index, "open", hit["target"])["page"] == "14")
 
@@ -89,7 +95,7 @@ def main():
     club.chmod(0o700)
     check("lost permission hides results and deletes their text", gone and not stored(index, "OTTER"))
     tool("update", index)
-    check("permission given back", "herons.txt" in names(index, "heron counts"))
+    check("permission given back", "herons.txt" in names(index, "heron counts") and stored(index, "OTTER"))
     tool("remove", index, club)
     check("removed folder", "herons.txt" not in names(index, "heron counts") and not stored(index, "OTTER"))
 
@@ -102,11 +108,11 @@ def main():
         cut_off(how, "add", index, notes)
         check(f"adding stopped by {how.name}, older results stay", "lab.md" in names(index, "kernel lab due"))
         tool("update", index)
-        check("the next check finishes it", ask(index, "status")["sources"][-1]["documents"] == 150)
+        check("the next check finishes it", ask(index, "status")["sources"][-1]["documents"] == 150 and stored(index, "BADGER"))
         tool("remove", index, notes)
         check("and it can be removed", not stored(index, "BADGER"))
     check("nothing left in home or temporary folders", not any([*(root / "home").iterdir(), *(root / "tmp").iterdir()]))
-    check("originals unchanged", (club / "herons.txt").read_text().endswith("OTTER") and len(list(notes.iterdir())) == 150)
+    check("originals unchanged", originals == {path: path.read_bytes() for folder in (school, club, notes) for path in folder.iterdir()})
 
 
 # A background shell job ignores Control-C, and the tool would inherit that.

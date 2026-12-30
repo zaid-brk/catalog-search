@@ -313,11 +313,29 @@ struct EngineTests {
         #expect(model.problem?.hasPrefix("Some stored text could not be deleted.") == true)
         #expect(model.work == nil)
 
+        // The stuck one does not keep others from going.
+        for name in ["0", "m", "z"] { try mark(".index-" + name) }
+        #expect(throws: (any Error).self) { try setup.sweep() }
+        #expect(try leftovers().count == 1)
         let left = try #require(try leftovers().first)
         try FileManager.default.setAttributes([.posixPermissions: 0o700],
                                               ofItemAtPath: folder.appending(path: left).appending(path: "snapshot").path)
         _ = Model(setup: setup)
         #expect(try leftovers().isEmpty)
+    }
+
+    /// When the index cannot be moved, it stays usable and the message says so.
+    @Test func aFailedClearKeepsTheIndex() async throws {
+        try FileManager.default.createDirectory(at: setup.index, withIntermediateDirectories: true)
+        try Data().write(to: setup.index.appending(path: "state.json"))
+        let model = Model(setup: setup)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        await model.clearIndex()
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        #expect(model.problem?.hasPrefix("The index could not be cleared.") == true)
+        #expect(model.ready)
+        #expect(!model.needsFolders)
+        model.quit()
     }
 
     private func leftovers() throws -> [String] {

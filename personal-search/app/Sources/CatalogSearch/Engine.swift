@@ -35,9 +35,12 @@ struct Setup {
     /// Deletes cleared indexes and the unfinished copy left when a first index is cut off.
     func sweep() throws {
         let folder = index.deletingLastPathComponent()
+        var failure: Error?
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(".index-") {
-            try FileManager.default.removeItem(at: folder.appending(path: name))
+            // One that will not go must not keep the others.
+            do { try FileManager.default.removeItem(at: folder.appending(path: name)) } catch { failure = error }
         }
+        if let failure { throw failure }
     }
 
     /// The search tool never needs the network, so macOS denies it.

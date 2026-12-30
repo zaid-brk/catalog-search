@@ -48,8 +48,13 @@ class Generator:
         if process:
             process.kill()
             process.wait()
-            process.stdin.close()
-            process.stdout.close()
+            try:
+                process.stdin.close()
+            except BrokenPipeError:
+                # Closing retries the buffered write if the helper exited before reading it.
+                pass
+            finally:
+                process.stdout.close()
 
     def __call__(self, request):
         reused = self.process is not None and self.process.poll() is None

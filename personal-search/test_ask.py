@@ -354,12 +354,48 @@ class Ask(unittest.TestCase):
                 ask.show(self.session, "What is the hotel code?", ask.Generator())
         self.assertIn("Missing Ask helper", output.getvalue())
         self.assertIn("The hotel code is QX7RTL.", output.getvalue())
-        for code, message in [(2, "Apple Intelligence"), (3, "generation failed")]:
-            helper = self.root / f"exit{code}"
+
+    def test_helper_exits_before_write(self):
+        generator = ask.Generator()
+        self.addCleanup(generator.close)
+        start = generator.start
+        processes = []
+
+        def exit_first():
+            start()
+            generator.process.wait(timeout=5)
+            processes.append(generator.process)
+
+        for code, message in [(2, "Apple Intelligence"), (3, r"^Local generation failed\.$")]:
+            helper = self.root / f"early{code}"
             helper.write_text(f"#!/bin/sh\nexit {code}\n")
             helper.chmod(0o700)
-            with patch.object(ask, "HELPER", helper), self.assertRaisesRegex(ValueError, message):
-                ask.Generator()(dict(question="", passages=[]))
+            with patch.object(ask, "HELPER", helper), patch.object(generator, "start", side_effect=exit_first):
+                with self.assertRaisesRegex(ValueError, message):
+                    generator({})
+                self.assertIsNone(generator.process)
+                self.assertTrue(processes[-1].stdin.closed and processes[-1].stdout.closed)
+
+    def test_idle_helper_exits_after_poll(self):
+        generator = ask.Generator()
+        self.addCleanup(generator.close)
+        helper = self.root / "idle"
+        helper.write_text("#!/bin/sh\nexit 0\n")
+        helper.chmod(0o700)
+        with patch.object(ask, "HELPER", helper):
+            generator.start()
+            idle = generator.process
+            idle.wait(timeout=5)
+            # Simulate a successful poll just before the helper exited.
+            helper.write_text("""#!/bin/sh
+read line
+echo '{"text":"ready"}'
+""")
+            with (patch.object(idle, "poll", return_value=None),
+                  patch.object(generator, "start", wraps=generator.start) as restart):
+                self.assertEqual(generator({}), {"text": "ready"})
+                restart.assert_called_once_with()
+            self.assertTrue(idle.stdin.closed and idle.stdout.closed)
 
     def test_helper_is_reused_and_replaced(self):
         helper = self.root / "echo"

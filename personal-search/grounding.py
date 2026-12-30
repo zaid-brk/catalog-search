@@ -30,7 +30,7 @@ SMALL = ("zero one two three four five six seven eight nine ten eleven twelve th
 NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 MONTH = "|".join(f"{m}|{m[:3]}|{m[:4]}" for m in MONTHS)
 DATE = re.compile(rf"\b({MONTH})\b\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!:?\d)"
-                  rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({MONTH})\b(?!\.?\s+\d{{1,2}}\b(?!:?\d|\s*[ap]\.?m\b))", re.I)
+                  rf"|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({MONTH})\b", re.I)
 SLASHED = re.compile(r"(?<![\w/.])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])(?![\w/])")
 ADDRESS = re.compile(r"\b\d+(?:\.\d+){2,}(?::[\d.]+)*")
 CLOCK = re.compile(r"\b(\d{1,2})(?::(\d\d))?\s*([ap]\.?m\b\.?)|\b(?<![\d.:])(\d{1,2}):(\d\d)\b(?!:\d)", re.I)
@@ -50,9 +50,10 @@ UPDATED = re.compile(
 CHANGED = re.compile(
     r"\b(?:now|updated?|correct(?:ed|ions?)?|extend(?:ed|s)?|extensions?|moved?|push(?:ed|es)?|postponed?|delayed?|reschedul\w+|"
     r"revised?|changed?|instead|edit|actually|(?:ha[sd]|have|got) until|it|"
+    r"accepting submissions until|giving (?:everyone|you|us|students|the class) until|submit by|"
     r"(?:the|a|new|this|our|your|final|due)\s+(?:deadline|date|due date))\b", re.I)
 OWNED = re.compile(
-    r"\b(?!(?:the|an?|new|old|final|correct|current|original|extended|revised|updated|this|that|our|your|its|due|submission)\b)"
+    r"\b(?!(?:the|an?|new|old|final|actual|correct|current|original|extended|revised|updated|this|that|our|your|its|due|submission)\b)"
     r"[a-z]\w*\s+(?:deadline|due date)\b|\b(?:deadline|date|extension)\s+(?:for|of|on)\s+(?!it\b|this\b|that\b|\d|"
     rf"(?:{MONTH}|{'|'.join(DAYS)})\b)", re.I)
 CONTINUES = re.compile(
@@ -61,8 +62,10 @@ CONTINUES = re.compile(
     r"upload|send|bring|read|deadline|due|last|opens?|closes?|starts?|ends?|times?|dates?|when|where|location|place|"
     r"room|reports|work|answers|you|we))\b", re.I)
 FIELD = re.compile(r"[A-Z][\w /]{1,30}:")
-LABEL = re.compile(r"\b(lab|homework|hw|chapter|exam|midterm|quiz|week|project|problem|part|section|page|room|step|version|"
-                   r"lecture|figure|table|question|assignment|unit|module|sprint|phase)\s*#?(\d+)", re.I)
+ITEM = (r"lab|homework|hw|chapter|exam|midterm|quiz|week|project|problem|part|section|page|room|step|version|"
+        r"lecture|figure|table|question|assignment|unit|module|sprint|phase")
+LABEL = re.compile(rf"\b({ITEM})\s*#?(\d+)", re.I)
+OTHER_ITEM = re.compile(rf"\b(?:{ITEM}|essay|report|proposal)\b", re.I)
 OPPOSITES = [("at least", "at most"), ("before", "after"), ("minimum", "maximum"), ("more than", "less than")]
 SENTENCE = re.compile(r"(?<!\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.)(?<!\bSept\.)"
                       r"(?<![A-Z]\.)(?<![\s,.]\.)(?<!\b[A-Z]r\.)(?<!e\.g\.)(?<!i\.e\.)(?<=[.!?])[\"')\]*_]*\s+|\n+")
@@ -71,6 +74,32 @@ SENTENCE = re.compile(r"(?<!\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.)
 def plain(text):
     """Read subscripts, full-width digits and similar forms as ordinary characters."""
     return unicodedata.normalize("NFKC", text)
+
+
+def dates(text):
+    """Prefer 6 November in '6 November 20 points', but November 6 in 'Lab 4 November 6'."""
+    start = 0
+    while match := DATE.search(text, start):
+        following = match[3] and DATE.match(text, match.start(4))
+        if following:
+            # An unknown heading can also be numbered, as in "Essay 4 November 6".
+            prefix = text[start:match.start()].rstrip()
+            day_first = re.search(r"\b(?:due|by|on|until|before|after)\W*$", prefix, re.I)
+            time_after = re.match(r"\s*[ap]\.?m\b", text[following.end():], re.I)
+            points_after = re.match(r"\s*(?:points?|pts?)\b", text[following.end():], re.I)
+            if not (day_first or time_after or points_after):
+                match = following
+        yield match
+        start = match.end()
+
+
+def replace_dates(text, replacement):
+    parts = []
+    start = 0
+    for match in dates(text):
+        parts.extend((text[start:match.start()], replacement(match)))
+        start = match.end()
+    return "".join(parts) + text[start:]
 
 
 def values(text):
@@ -95,7 +124,7 @@ def values(text):
         return " "
 
     found.update(ADDRESS.findall(text))
-    text = DATE.sub(date, ADDRESS.sub(" ", text))
+    text = replace_dates(ADDRESS.sub(" ", text), date)
     found.update(f"{int(a)}/{int(b)}" for a, b in SLASHED.findall(text))
     text = CLOCK.sub(clock, SLASHED.sub(" ", text))
     for money, number, unit in MEASURE.findall(text):
@@ -202,7 +231,8 @@ def when(text):
 def records(text):
     """Split a line with several dates so each keeps its own words. Yields (text, whether it reads "date: item")."""
     starts = []
-    for match in sorted([*DATE.finditer(text), *HOURS.finditer(text)], key=lambda m: m.start()):
+    matches = list(dates(text))
+    for match in sorted([*matches, *HOURS.finditer(text)], key=lambda m: m.start()):
         # In "The exam is on November 6: bring an ID" the subject comes first, so that is not a schedule.
         if re.match(r"\s*:(?!\d)", text[match.end():]) and (
                 starts or re.fullmatch(r"\W*(?:due|by|on)?\W*", text[:match.start()], re.I)):
@@ -210,10 +240,9 @@ def records(text):
     edges = {0, *starts, len(text)}
     if not starts:
         # "Lab 4 Nov 6, Lab 5 Nov 13" ends each part with its date. "Nov 6 to Nov 13" stays whole.
-        ends = [match.end() for match in DATE.finditer(text)]
-        first = DATE.search(text)
-        leads = first and not topic(text[:first.start()])
-        for a, b in zip([match.start() for match in DATE.finditer(text)][1:], ends):
+        leads = matches and not topic(text[:matches[0].start()])
+        for left, right in zip(matches, matches[1:]):
+            a, b = right.start(), left.end()
             if topic(text[b:a]) - {"through", "until", "till", "thru"}:
                 edges.add(a if leads else b)
     edges = sorted(edges)
@@ -223,15 +252,16 @@ def records(text):
 
 
 def undated(text):
-    for pattern in (DATE, SLASHED, CLOCK):
+    text = replace_dates(text, lambda m: " ")
+    for pattern in (SLASHED, CLOCK):
         text = pattern.sub(" ", text)
     return text
 
 
 def spelled(text):
     """Write Nov 13 as November 13. Lowercase "dec 5" may not be a date."""
-    return DATE.sub(lambda m: m[0] if (m[1] or m[4])[0].islower() else " ".join(
-        [next(name for name in MONTHS if name.startswith((m[1] or m[4])[:3].lower())), str(int(m[2] or m[3]))]), text)
+    return replace_dates(text, lambda m: m[0] if (m[1] or m[4])[0].islower() else " ".join(
+        [next(name for name in MONTHS if name.startswith((m[1] or m[4])[:3].lower())), str(int(m[2] or m[3]))]))
 
 
 @lru_cache(4096)
@@ -260,7 +290,8 @@ def extra(claim, text):
 
 def names_item(claim, text):
     """True for "The midterm is on May 5" or "Midterm: May 5", but not "The dean gave us more time, until May 5"."""
-    text = re.sub(r"^\W*(?:(?:and|but|on|by|at)\b\W*)*", "", DATE.sub(" @ ", CLOCK.sub(" @ ", text)), flags=re.I)
+    text = replace_dates(CLOCK.sub(" @ ", text), lambda m: " @ ")
+    text = re.sub(r"^\W*(?:(?:and|but|on|by|at)\b\W*)*", "", text, flags=re.I)
     verbs = topic(claim)
     words = re.findall(r"[\w'@]+|[:|,;]", text)[:7]
     for i, word in enumerate(words):
@@ -283,6 +314,20 @@ def lines(passage):
     # "Closes at 5 PM. Room 210" is two lines here, so that each keeps its own time.
     return [record for a, b in sentences(passage)
             for part in re.split(r"(?<=[AP]M\.)\s+(?=[A-Z])", passage[a:b]) for record in records(part)]
+
+
+@lru_cache(64)
+def schedule(passage):
+    """Use the full passage to recognize a schedule even when a quote is just one row."""
+    rows = set()
+    leading = set()
+    for text, scheduled in lines(passage):
+        if scheduled:
+            rows.add(text)
+        first = DATE.search(text)
+        if first and re.fullmatch(r"\W*(?:due|by|on)?\W*", text[:first.start()], re.I) and topic(text) - {"due"}:
+            leading.add(text)
+    return rows | leading if len(leading) > 1 else rows
 
 
 @lru_cache(64)
@@ -328,18 +373,19 @@ def dated(claim, quote, passage):
         mine = [stated({value}, when(date)) for item, date in pairs(passage) if about(part, item) == 1]
         if mine and not any(mine) and any(stated({value}, when(date)) for _, date in pairs(passage)):
             return False
-        for text, scheduled in lines(quote):
+        for text, _ in lines(quote):
             if not stated({value}, values(text)):
                 continue
             share, same, more = about(part, text), sum(kind(v) == "date" for v in when(text)), extra(part, text)
             clear = clear and share >= 0.5 and same == 1 and (share == 1 or not more) and not PAST.search(text) and (
                 "due" not in topic(part) - topic(text) or not more)
-            if scheduled and (share < 0.5 or same > 1 or
-                              any(also and fit(line) > fit(text) for line, also in lines(passage))):
+            if text in schedule(passage) and (share < 0.5 or same > 1 or
+                                              any(fit(line) > fit(text) for line in schedule(passage))):
                 return False
             subject = LABEL.search(part)
             other = subject and not share and any(name == subject[1].lower() for name, _ in labels(text))
-            follows = not more - NEWS or not OWNED.search(text) and (
+            another_item = any(terms(m[0]) & more for m in OTHER_ITEM.finditer(text))
+            follows = not more - NEWS or not OWNED.search(text) and not another_item and (
                 not names_item(part, text) or CONTINUES.match(text) or CHANGED.search(text))
             if share < 1 and (other or not follows) and rivals(claim, value, passage):
                 return False

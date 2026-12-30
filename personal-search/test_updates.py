@@ -48,8 +48,8 @@ class Updates(unittest.TestCase):
 
     def test_first_folder_messages(self):
         """The app shows these as they are, so each says what to do next."""
-        def first(folder):
-            result = subprocess.run([sys.executable, search.__file__, "index", folder, self.root / "new"],
+        def first(folder, *more):
+            result = subprocess.run([sys.executable, search.__file__, "index", folder, self.root / "new", *more],
                                     capture_output=True, text=True, env={**os.environ, "CATALOG_PROGRESS": "1"})
             return result.returncode, result.stdout, result.stderr
 
@@ -67,6 +67,9 @@ class Updates(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("No permission to read empty.", errors)
         self.assertNotIn("Errno", errors)
+        blank = self.root / "blank"
+        blank.mkdir()
+        self.assertIn("No permission to read empty. Allow", first(empty, "--also", blank)[2])
 
         code, output, _ = first(self.folder)
         self.assertEqual(code, 0)

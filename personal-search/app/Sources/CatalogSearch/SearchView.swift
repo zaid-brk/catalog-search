@@ -423,6 +423,7 @@ struct ProgressLine: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ProgressView(value: progress?.part ?? 0).progressViewStyle(.linear).tint(Style.amber)
+                .accessibilityLabel("Indexing")
             Text(progress?.text ?? "Starting").monospacedDigit().font(Style.font(13)).foregroundStyle(Style.quiet)
         }
     }

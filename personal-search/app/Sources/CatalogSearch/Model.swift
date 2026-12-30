@@ -82,9 +82,13 @@ final class Model {
     var trouble: String? {
         if let problem { return problem }
         guard let sources = status?.sources, !sources.isEmpty, needsFolders else { return nil }
-        let names = sources.map { URL(fileURLWithPath: $0.path).lastPathComponent }.joined(separator: ", ")
-        if sources.contains(where: { $0.denied == true }) { return "No permission to read \(names)." }
-        return "Nothing to search in \(names)."
+        func names(_ sources: [Source]) -> String {
+            sources.map { URL(fileURLWithPath: $0.path).lastPathComponent }.joined(separator: ", ")
+        }
+        let locked = sources.filter { $0.denied == true }, missing = sources.filter(\.missing)
+        if !locked.isEmpty { return "No permission to read \(names(locked))." }
+        if !missing.isEmpty { return "\(names(missing)) was not found. Put it back, or choose another folder." }
+        return "Nothing to search in \(names(sources))."
     }
 
     /// macOS or the file's permissions keep the app out.
@@ -159,8 +163,9 @@ final class Model {
 
     private func show(_ result: Documents, for wanted: String) {
         searched = wanted
+        // A search may finish after the index was cleared.
         found = result.documents.filter { document in
-            !removing.contains { document.best.path == $0 || document.best.path.hasPrefix($0 + "/") }
+            setup.ready && !removing.contains { document.best.path == $0 || document.best.path.hasPrefix($0 + "/") }
         }
         corrected = result.corrected
         closeMatch = result.close
@@ -326,7 +331,9 @@ final class Model {
     // MARK: The index
 
     private func readStatus() async {
-        switch await engine.request("status") {
+        let reply = await engine.request("status")
+        guard setup.ready else { return }
+        switch reply {
         case .status(let value): status = value
         case .failed(let text): if !keepProblem { problem = text }
         default: break
@@ -367,13 +374,18 @@ final class Model {
             if arguments[0] == "clear" {
                 engine.stop()
                 try FileManager.default.removeItem(at: setup.index)
+                // A first index that was cut off can leave its unfinished copy here.
+                let folder = setup.index.deletingLastPathComponent()
+                for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) where name.hasPrefix(".index-") {
+                    try FileManager.default.removeItem(at: folder.appending(path: name))
+                }
                 (status, copies, skipped, ignored, checked) = (nil, nil, [], nil, nil)
                 (ready, work) = (false, nil)
                 return
             }
             let lines = try await setup.run(arguments, progress: { if label != nil { progress = $0 } }) { running = $0 }
-            ignored = lines.first { $0.hasPrefix("Ignored ") }
             if arguments[0] != "remove" {
+                ignored = lines.first { $0.hasPrefix("Ignored ") }
                 skipped = lines.filter { $0.hasPrefix("Skipped ") }.map { String($0.dropFirst(8)) }
             }
             checked = .now
@@ -474,6 +486,7 @@ final class Model {
     }
 
     func choose() {
+        guard work == nil else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = true

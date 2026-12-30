@@ -125,8 +125,9 @@ def collect(paths, get_encoder, old=None):
             sources.skip(path, error)
     if not records and not old:
         names = ", ".join(Path(path).name for path in paths)
-        if any(sources.denied(Path(path)) for path in paths):
-            raise ValueError(f"No permission to read {names}. Allow it in System Settings, Privacy & Security, Files and Folders.")
+        denied = ", ".join(Path(path).name for path in paths if sources.denied(Path(path)))
+        if denied:
+            raise ValueError(f"No permission to read {denied}. Allow it in System Settings, Privacy & Security, Files and Folders.")
         if not chosen:
             raise ValueError(f"Nothing to search in {names}. Supported files are {sources.READS}.")
         raise ValueError(f"No text could be read from {names}.")
@@ -141,7 +142,7 @@ def build(source, directory, model, also=()):
     encoder = load_encoder(model, configuration(model))
     metadata = collect(roots, lambda: encoder)
     directory.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with tempfile.TemporaryDirectory(dir=directory.parent) as temp:
+    with tempfile.TemporaryDirectory(dir=directory.parent, prefix=f".{directory.name}-") as temp:
         stage = Path(temp)
         version, _ = store.write_generation(stage, metadata, {}, lambda: encoder)
         if not all(store.current(doc, roots) for doc in metadata["documents"].values()):

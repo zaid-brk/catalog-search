@@ -41,7 +41,8 @@ for line in sys.stdin:
         reply = dict(kind="documents", corrected={}, close=True, documents=[dict(
             place, name=text, type="pdf", why="text has lab", modified=1.5, more=[place], copies=[])])
         if request["do"] == "status":
-            reply = dict(kind="status", sources=[dict(path="/d", name="d", missing=False, denied=False, documents=1)])
+            reply = dict(kind="status", sources=[dict(path="/d", name="d", missing=os.path.exists(here + "/unplugged"), denied=False,
+                documents=0 if os.path.exists(here + "/unplugged") else 1)])
         if request["do"] == "copies":
             names = open(here + "/copies").read().split()
             reply = dict(kind="copies", groups=[dict(id="1", name="a", size=1, files=[
@@ -276,8 +277,14 @@ struct EngineTests {
         model.text = "lecture"
         try await until { !model.found.isEmpty }
 
+        // Clearing wins over a search that is still running, and takes an unfinished index with it.
+        try mark(".index-cut")
+        model.text = "brief"
         await model.clearIndex()
+        try await Task.sleep(for: .milliseconds(700))
         #expect(!exists("index"))
+        #expect(!exists(".index-cut"))
+        #expect(model.rows.isEmpty)
         #expect(model.needsFolders)
         #expect(model.found.isEmpty)
         #expect(model.status == nil)
@@ -286,6 +293,9 @@ struct EngineTests {
 
         await model.add([URL(fileURLWithPath: "/d")])
         #expect(!model.needsFolders)
+        try mark("unplugged")
+        await model.check()
+        #expect(model.trouble == "d was not found. Put it back, or choose another folder.")
         model.quit()
     }
 

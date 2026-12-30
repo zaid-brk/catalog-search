@@ -14,7 +14,7 @@ struct SearchView: View {
                     .font(Style.font(24))
                     .foregroundStyle(Style.ink)
                     .focused($focused)
-                    .accessibilityLabel("Describe a document or ask about one")
+                    .accessibilityLabel(model.asks ? "Describe a document or ask about one" : "Describe a document")
             }
             .padding(.horizontal, 24)
             .frame(height: 68)
@@ -478,7 +478,7 @@ struct Footer: View {
             .buttonStyle(Pill()).help("Folders and settings").accessibilityLabel("Folders and settings. \(note ?? "")")
             Spacer()
             if case .documents = model.page {} else { key("Back", ["esc"], model.back) }
-            if !model.needsFolders, !model.query.isEmpty { key("Ask", ["⌘", "↩"], model.ask) }
+            if model.asks, !model.needsFolders, !model.query.isEmpty { key("Ask", ["⌘", "↩"], model.ask) }
             if model.selection != nil, !model.rows.isEmpty {
                 key("Show in Finder", ["⌥", "↩"], model.reveal)
                 key("Open", ["↩"]) { model.open() }

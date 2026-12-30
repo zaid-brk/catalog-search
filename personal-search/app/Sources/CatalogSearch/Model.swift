@@ -40,6 +40,15 @@ final class Model {
     /// False until the first document is opened from a search. Until then the panel shows the keys.
     private(set) var learned = UserDefaults.standard.bool(forKey: "learned")
 
+    /// Ask is off until it is turned on in Settings. Turning it off drops an answer on screen or on its way.
+    var asks = UserDefaults.standard.bool(forKey: "ask") {
+        didSet {
+            if asks { return }
+            if case .documents = page { return }
+            back()
+        }
+    }
+
     @ObservationIgnored var close: () -> Void = {}
     @ObservationIgnored var showSearch: () -> Void = {}
     @ObservationIgnored var showSettings: () -> Void = {}
@@ -177,7 +186,7 @@ final class Model {
     }
 
     func ask() {
-        guard !needsFolders, !query.isEmpty else { return }
+        guard asks, !needsFolders, !query.isEmpty else { return }
         if case .thinking = page { return }
         page = .thinking
         message = nil

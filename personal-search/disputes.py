@@ -26,6 +26,8 @@ NAMED = re.compile(r"\b(?:according to|based on|per)\s+(?:the\s+|my\s+|our\s+)?(
                    r"rubric|handout|email|notes|slides|file|document|pdf))\b", re.I)
 COURSE = re.compile(r"\b[A-Z]{2,5}[\s-]?\d{3}\b")
 LIMIT = re.compile(r"\b(?:by|until|till|before|through)\b", re.I)
+# Part A and part b, but not "the lab I missed" or "lab a week".
+LETTERED = re.compile(rf"\b((?i:{grounding.ITEM}|group|option|essay|form))\s+([A-HJ-Zb-hj-z])\b(?!['\u2019])")
 WHERE = re.compile(r"\bwhere\b|\b(?:what|which)\s+(?:room|building|hall|place|location)\b", re.I)
 DAY_ONLY = re.compile(r"\b(?:what|which)\s+(?:day|date|month|weekday)\b", re.I)
 
@@ -209,6 +211,7 @@ def numbered(text):
         r"\b([A-Za-z]{2,})\s*#?(\d{1,2}(?:\.\d+)*)\b(?!\s*%)", grounding.undated(text))}
     decimals = {(name, number.split(".")[0]) for name, number in pairs if "." in number}
     known = {(lexical.stem(name), number) for name, number in grounding.labels(text)}
+    known |= {(lexical.stem(name.lower()), letter.upper()) for name, letter in LETTERED.findall(text)}
     return known - decimals | {(name, number) for name, number in pairs if name not in lexical.STOP and name not in GENERIC}
 
 
@@ -295,6 +298,25 @@ def same_thing(question, claim, about, line, item, other, before, rival):
         right and (ITEMS | ACTIONS) & wanted and not shared and not (ITEMS | ACTIONS) & about)
 
 
+def code(text):
+    return re.sub(r"[\s-]", "", text).upper()
+
+
+def course(line, item, codes):
+    """The course code in a line, or the last one above it. Rooms such as WEB 236 look the same.
+
+    So another code counts only at the start of a line, unless it is one the question names.
+    """
+    end = item["text"].find(line)
+    above = item["text"][:end] if end > 0 else ""
+    for text in (line, above, item["context"], item["name"]):
+        found = [code(m[0]) for m in COURSE.finditer(text)
+                 if code(m[0]) in codes or not text[:m.start()].rpartition("\n")[2].strip(" -*#|\t")]
+        if found:
+            return found[-1]
+    return ""
+
+
 def specific(item, question, about):
     """Words that place a document, such as its course. Item names like "lab" do not."""
     title = "" if item["text"].startswith(item["title"][:40]) else item["title"]
@@ -304,8 +326,12 @@ def specific(item, question, about):
 def settled(question, about, line, item, rival_line, rival):
     """True when the question itself says to use our statement and not the rival."""
     wanted, ours, theirs = asked_terms(question), term(item, line), term(rival, rival_line)
-    if titled(question, item) or titled(question, rival):
+    if wanted and ours and not compatible(wanted, ours) and titled(question, item):
         wanted = set()
+    # One planner can list several courses.
+    codes = {code(found) for found in re.findall(COURSE.pattern, question, re.I)}
+    if codes and course(line, item, codes) in codes and course(rival_line, rival, codes) not in codes | {""}:
+        return True
     elsewhere = bool(ours and theirs) and not compatible(ours, theirs)
     if wanted and theirs and not compatible(wanted, theirs):
         return not ours or compatible(wanted, ours)

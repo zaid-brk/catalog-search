@@ -444,6 +444,24 @@ class Ask(unittest.TestCase):
         self.assertEqual(len(self.withheld("When is WebAssign 12.2 due?", "WebAssign 12.2 is due January 31.")), 2)
         self.assertEqual(len(self.withheld("When is the Lab 4 report due?", "Lab 4 report is due March 8.")), 2)
 
+    def test_names_that_pick_one_of_several(self):
+        self.write(Fall_2026__flyer="The fall concert is October 10.", Spring_2027__flyer="The spring concert is April 24.",
+                   planner="MATH 251 Exam 2: March 5\nCSCE 221 Exam 2: March 25", headed="PHYS 206\nFinal: May 4\nCHEM 107\nFinal: May 6",
+                   memo="- Pitch memo (Part A): March 3\n- Pitch memo (Part B): March 24",
+                   letters="Assignment A is due May 2.\nAssignment B is due May 9.")
+        for question, claim in [("When is the fall concert?", "The fall concert is October 10."),
+                                ("When is MATH 251 Exam 2?", "MATH 251 Exam 2 is on March 5."),
+                                ("When is the CHEM 107 final?", "The CHEM 107 final is May 6."),
+                                ("When is the pitch memo Part B due?", "March 24"),
+                                ("When is Assignment B due?", "Assignment B is due May 9.")]:
+            self.assertIsNone(self.withheld(question, claim), question)
+        # A room is not another course.
+        self.write(one="PHYS 218 exam 3 is in THOM 107.", two="PHYS 218 news\nExam 3 location: WEB 236")
+        self.assertEqual(len(self.withheld("Where is PHYS 218 exam 3?", "PHYS 218 exam 3 is in THOM 107.")), 2)
+        self.write(change="MATH 251 Exam 2: March 7", late="Assignment B is due May 12.")
+        self.assertEqual(len(self.withheld("When is MATH 251 Exam 2?", "MATH 251 Exam 2 is on March 5.")), 2)
+        self.assertEqual(len(self.withheld("When is Assignment B due?", "Assignment B is due May 9.")), 2)
+
     def test_possessives_and_rooms_in_one_building(self):
         self.write(page="Applications for the Dean's Scholarship close on February 27.",
                    mail="The Dean's Scholarship application deadline is February 20.",

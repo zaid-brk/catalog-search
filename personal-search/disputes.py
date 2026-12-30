@@ -52,13 +52,15 @@ VERSIONS = grounding.NEWS | words("original originally old initial initially pre
 # A line with one of these is about another step, not the due date.
 EVENTS = words("discuss discussed discussion open opens opened release released assign assigned post posted available grade graded "
                "grades perform performed return returned feedback review reviewed reviewing session workshop talk talked office hours start starts begin begins")
+# "Grades posted by October 16" and "available until October 16" are not due dates either.
+AFTER = words("grade graded grades feedback return returned release released available")
 # Words that make another item out of the same subject, such as "essay draft".
 PARTS = words("prelab postlab draft outline practice sample mock makeup bibliography checkpoint milestone demo slides video rough peer optional "
               "handout rubric topic topics solution solutions guide group party trip")
 VERBS = words("finish complete accept send bring returning get have give giving")
 GENERIC = DUE | VERSIONS | words(
     "start starts begin begins held hold scheduled takes take place meet meets please reminder must need no later than "
-    "time day week noon midnight tonight room building hall location located according sharp still") | words(" ".join(SEASONS))
+    "time day week noon midnight tonight room building hall location located according sharp still point points pts") | words(" ".join(SEASONS))
 
 
 def seasons(text):
@@ -179,11 +181,11 @@ def spots(text, known):
 
 
 def statements(item):
-    """Each line cleaned and as written, with the two lines before it."""
+    """Each line cleaned and as written, with the four lines before it."""
     rows = [line for line, _ in grounding.lines(item["text"])]
     for i, line in enumerate(rows):
         if len(line) < 400 and not grounding.DIRECTIVE.search(line):
-            yield clean(line), line, rows[max(0, i - 2):i]
+            yield clean(line), line, rows[max(0, i - 4):i]
 
 
 def head(line):
@@ -231,9 +233,15 @@ def differ(one, two):
     return any(not {pair for pair in one if pair[0] == kind} & two for kind in {k for k, _ in one} & {k for k, _ in two})
 
 
+def bare(line):
+    """What a line names. "Due: October 2" and "Available until October 2 | Due October 2" name nothing."""
+    found = topic(line)
+    return found - GENERIC - (EVENTS if found & DUE else set())
+
+
 def labels(line, item, before, question):
-    """The numbers of a line. "Due: October 2" or "Available until October 2" takes them from the title above it, then the heading or file name."""
-    above = [] if topic(line) - GENERIC - EVENTS else before[::-1]
+    """The numbers of a line. "Due: October 2" takes them from the title above it, then the heading or file name."""
+    above = [] if bare(line) else before[::-1]
     return next(filter(None, (numbered(text, question) for text in [
         line, *above, item["context"], Path(item["name"]).stem])), set())
 
@@ -273,7 +281,7 @@ def under(about, line, before, rival):
     theirs, title = topic(line), topic(rival["context"]) | topic(Path(rival["name"]).stem)
     if about <= theirs:
         return True
-    if not about & theirs and theirs - GENERIC - EVENTS - SAME - grounding.terms(rival["name"]) - spots(line, set()):
+    if not about & theirs and bare(line) - SAME - grounding.terms(rival["name"]) - spots(line, set()):
         return False
     # "Final review: May 3" below "Midterm review: March 3" is its own item.
     before = [text for text in before if not (about & theirs and any(moments(text).values()))]
@@ -295,12 +303,14 @@ def same_thing(question, claim, about, line, item, lead, other, before, rival):
     asked, ours, rivals = numbered(question, question), labels(line, item, lead, question), labels(other, rival, before, question)
     known = grounding.terms(question) | grounding.terms(claim)
     hidden = bool(modifiers(line, about) - known or ours - asked - numbered(claim, question))
-    if not asked <= rivals or not hidden and differ(ours, rivals):
+    usual = {(lexical.stem(name), number) for name, number in grounding.labels(question)}
+    if not usual & asked <= rivals or differ(asked, rivals) or not hidden and differ(ours, rivals):
         return False
     shared = ITEMS & wanted & theirs or ACTIONS & wanted and ACTIONS & theirs
     if ITEMS & wanted and ITEMS & theirs and not shared:
         return False
-    due, limit = bool(DUE & wanted), bool((DUE | grounding.NEWS) & theirs) or bool(LIMIT.search(other))
+    due = bool(DUE & wanted)
+    limit = bool(DUE & theirs) or not AFTER & theirs and bool(grounding.NEWS & theirs or LIMIT.search(other))
     if not due and DUE & theirs or (not due or not limit) and EVENTS & theirs - wanted:
         return False
     place = GENERIC | SAME | ACTIONS | wanted | VERBS | grounding.terms(" ".join([*Path(rival["name"]).parent.parts, *COURSE.findall(other)]))
@@ -400,7 +410,7 @@ def find(question, claims, passages):
             dated = any(stated[kind] & used[kind] for kind in stated)
             places = spots(line, known) & grounding.terms(claim) if where else set()
             before = item["text"][:max(item["text"].find(line), 0)][-200:]
-            above = [text for text, _ in grounding.lines(before)][-2:]
+            above = [text for text, _ in grounding.lines(before)][-4:]
             about = subject(question, line, item, before) if dated or places else None
             if not about:
                 continue

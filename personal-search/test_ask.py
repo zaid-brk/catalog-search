@@ -507,6 +507,22 @@ class Ask(unittest.TestCase):
             self.write(**{name: f"Essay 1\nAvailable until {day} at 11:59pm | Due {day} at 11:59pm | 10 pts"})
         self.assertEqual(len(self.withheld("When is essay 1 due?", "Essay 1 is due September 11.") or []), 2)
 
+    def test_dates_after_the_deadline(self):
+        for after in ("Grades posted by October 16", "Graded and returned by October 16", "Feedback released by October 16",
+                      "Available until October 16"):
+            self.write(page=f"Lab report 3\nDue: October 9\n{after}", paper=f"Paper 2 is due October 9.\nPaper 2 {after.lower()}.")
+            self.assertIsNone(self.withheld("When is lab report 3 due?", "Lab report 3 is due October 9."), after)
+            self.assertIsNone(self.withheld("When is paper 2 due?", "Paper 2 is due October 9."), after)
+
+    def test_a_rival_may_number_it_differently(self):
+        self.write(one="Journal 4 is due October 5.", two="Journal entry 4 is now due October 12.",
+                   CS50__plan="CS 50\nThe midterm is October 14.", CS50__news="The midterm has moved to October 21.",
+                   modules="Case study 4\n30 points\nSubmitting: a file upload\nDue: November 6 by 5pm",
+                   email="Case study 4\nHello everyone,\nWe are giving you more time.\nThe new due date is November 13.")
+        self.assertEqual(len(self.withheld("When is case study 4 due?", "Case study 4 is due November 13.") or []), 2)
+        self.assertEqual(len(self.withheld("When is journal 4 due?", "Journal 4 is due October 5.") or []), 2)
+        self.assertEqual(len(self.withheld("When is the CS 50 midterm?", "The CS 50 midterm is October 14.") or []), 2)
+
     def test_amounts_are_not_item_numbers(self):
         for question, one, two in [
                 ("When is the essay exam?", "The essay exam is October 2, allow 90 minutes.", "The essay exam is October 9, allow 75 minutes."),

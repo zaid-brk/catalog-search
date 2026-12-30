@@ -74,7 +74,7 @@ class Bert:
     def batches(self, inputs, size=8):
         """Yield (positions, hidden, mask). Sorting by length avoids wasted padding.
 
-        numpy releases the interpreter lock, so four threads are about three times as fast.
+        numpy releases the interpreter lock, so four threads are more than twice as fast.
         """
         encodings = self.tokenizer.encode_batch(inputs)
         order = sorted(range(len(encodings)), key=lambda i: len(encodings[i].ids))

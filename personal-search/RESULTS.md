@@ -4,7 +4,7 @@
 
 Version 0.2.0 on an M2 Pro with macOS 26.6. The benchmark gives the same results with the packaged Python 3.13, libraries and model as with the development setup: 35 of 40 searches first, 40 in the top three, and Ask 11 answered and 9 declined.
 
-The app leaves out PyTorch, which only sped up the first index of a large folder. Encoding now uses four threads instead. For 600 passages of 20 to 150 words that took 7.9 seconds, against 21.2 seconds on one thread, with the same vectors to six decimals.
+The app leaves out PyTorch, which only sped up the first index of a large folder. Encoding now uses four threads instead. For 600 passages of 20 to 150 words that took 9.2 seconds, against 23.9 seconds before, and no vector value moved by more than 0.0000002. Peak memory rose from 1.2 to 1.5 GB. One search query still takes 8 ms.
 
 ONNX Runtime was measured too and is not used. Version 1.32.0 encodes about as fast, but its macOS build includes Microsoft telemetry that is on by default, and it needs a second copy of the model.
 

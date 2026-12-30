@@ -27,8 +27,10 @@ NAMED = re.compile(r"\b(?:according to|based on|per)\s+(?:the\s+|my\s+|our\s+)?(
 COURSE = re.compile(r"\b[A-Z]{2,5}[\s-]?\d{3}\b")
 LIMIT = re.compile(r"\b(?:by|until|till|before|through)\b", re.I)
 # "Quiz 1", "labs 3 and 4", "WebAssign 12.1-12.3" and "Part A/B", but not "the lab I missed" or "lab w/ partner".
-JOIN = r"\s*(?:and|or|to|through|[&/-])\s*"
-COUNTED, LETTERED = (re.compile(rf"\b({name})\s*#?({one}(?:\s*,\s*{one})*(?:,?{JOIN}{one})?)(?!\s*%)") for name, one in [
+# "Quiz 2 - 10 points" and "homework 2, 25 points" name one thing, so a dash must be tight and a list needs its "and".
+JOIN = r"(?:\s*(?:and|or|to|through|&)\s*|[/-])"
+AMOUNTS = r"(?!\s*(?:%|(?:points?|pts?|percent|minutes?|mins?|hours?|hrs?|pages?|words?|questions?)\b))"
+COUNTED, LETTERED = (re.compile(rf"\b({name})\s*#?({one}(?:(?:\s*,\s*{one})*,?{JOIN}{one})?){AMOUNTS}") for name, one in [
     (r"[A-Za-z]{2,}", r"\d{1,2}(?:\.\d+)*\b"),
     (rf"(?i:(?:{grounding.ITEM}|group|option|essay|form)s?)\s", r"[A-HJ-Zb-hj-vxz]\b(?!['\u2019]|[-.]\w)")])
 WHERE = re.compile(r"\bwhere\b|\b(?:what|which)\s+(?:room|building|hall|place|location)\b", re.I)
@@ -303,7 +305,7 @@ def same_thing(question, claim, about, line, item, other, before, rival):
     # "Lab 4 prelab" is not the lab 4 report, but "lab 4" may be.
     named = (SAME | ACTIONS) & topic(question)
     absent = named and not named & theirs and not (ACTIONS & named and ACTIONS & theirs)
-    left, right = (found - place - lexical.STOP - {t for t in found if t.isdigit()} for found in neighbors(other, about))
+    left, right = (found - place - lexical.STOP - {t for t in found if t.isdigit() or len(t) == 1} for found in neighbors(other, about))
     # "The field trip" is not the field report, but "the poster goes" is still the poster.
     return not (left if not hidden else set()) and not (right and absent) and not (
         right and (ITEMS | ACTIONS) & wanted and not shared and not (ITEMS | ACTIONS) & about)

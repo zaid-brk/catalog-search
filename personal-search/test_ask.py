@@ -248,6 +248,8 @@ class Disputes(unittest.TestCase):
                                ("Section A & B lab", {("section", "A"), ("section", "B")}), ("Part A/B", {("part", "A"), ("part", "B")}),
                                ("Groups A, B and C", {("group", n) for n in "ABC"}), ("demo your lab w/ a partner", set()),
                                ("the lab I missed", set()), ("project e-portfolio", set()), ("PEAP 208", set()),
+                               ("Quiz 2 - 10 points", {("quiz", "2")}), ("Homework 2, 25 points", {("homework", "2")}),
+                               ("Speech 2-7 minutes", {("speech", "2")}),
                                ("WebAssign 12.2", {("webassign", "12.2")}), ("Lab 1.2", {("lab", "1.2")})]:
             self.assertEqual(disputes.numbered(text), expected, text)
 
@@ -474,6 +476,10 @@ class Ask(unittest.TestCase):
         self.write(bio="Section A & B lab practical is October 9.", labs="Labs 3 and 4 are due October 12.")
         self.assertIsNone(self.withheld("When is the Section B lab practical?", "The Section B lab practical is October 9."))
         self.assertIsNone(self.withheld("When is lab 4 due?", "Labs 3 and 4 are due October 12."))
+        self.write(phil="Quiz 1 - 10 points - due September 4\nQuiz 2 - 10 points - due September 18\nQuiz 3 - 10 points - due October 2",
+                   midterms="Section A & B midterm is October 13.", notice="Section B midterm is October 20.")
+        self.assertIsNone(self.withheld("When is quiz 2 due?", "Quiz 2 is due September 18."))
+        self.assertEqual(len(self.withheld("When is the section B midterm?", "Section B midterm is October 20.")), 2)
         self.write(late="Lab 4 is due October 14.", other="Lab 5 is due October 20.")
         self.assertEqual(self.withheld("When is lab 4 due?", "Labs 3 and 4 are due October 12."),
                          ["Labs 3 and 4 are due October 12.", "Lab 4 is due October 14."])
